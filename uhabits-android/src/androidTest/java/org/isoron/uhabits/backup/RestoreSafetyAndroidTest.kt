@@ -210,6 +210,57 @@ class RestoreSafetyAndroidTest {
     }
 
     @Test
+    fun testFailureBeforeCleanupRetainsOriginalDatabase() {
+        createLegacyV29Backup(canonicalDbFile, "OriginalHabit")
+        val replacement = createLegacyV29Backup(File(testDir, "replacement.db"), "ReplacementHabit")
+        DatabaseUtils.initializeDatabase(context, DATABASE_FILENAME)
+        DatabaseUtils.restoreFailureInjection = DatabaseUtils.RestoreFailureInjection.BEFORE_CLEANUP
+        try {
+            val failure = runCatching { DatabaseUtils.restoreDatabaseFromBackup(context, replacement) }.exceptionOrNull()
+            assertEquals("Injected failure before cleanup", failure?.message)
+            assertEquals("OriginalHabit", readHabitName(canonicalDbFile))
+        } finally {
+            DatabaseUtils.restoreFailureInjection = DatabaseUtils.RestoreFailureInjection.NONE
+        }
+    }
+
+    @Test
+    fun testInterruptedSwapRestoresOriginalDatabaseAndExactPreferences() {
+        val namespace = "experimental_restore_test"
+        val key = "pref_theme"
+        val prefs = context.getSharedPreferences("uhabits_prefs_$namespace", Context.MODE_PRIVATE)
+        val defaults = PreferenceManager.getDefaultSharedPreferences(context)
+        val productionTheme = defaults.all[key]
+        assertTrue(prefs.edit().putInt(key, 1).commit())
+        createLegacyV29Backup(rollbackFile, "OriginalHabit")
+        createLegacyV29Backup(canonicalDbFile, "ReplacementHabit")
+        val prefsRollback = File(canonicalDbFile.parentFile, "${DATABASE_FILENAME}.prefs.rollback")
+        val journal = RestoreJournal(canonicalDbFile.parentFile, DATABASE_FILENAME)
+        prefsRollback.writeText("""{"preferencesNamespace":"$namespace","rollbackSnapshot":{}}""")
+        journal.recordState(RestoreJournal.State.SWAPPING, LEGACY_DATABASE_VERSION)
+        try {
+            DatabaseUtils.reconcileInterruptedRestore(context, DATABASE_FILENAME)
+            assertEquals("OriginalHabit", readHabitName(canonicalDbFile))
+            assertFalse(prefs.contains(key))
+            assertEquals(productionTheme, defaults.all[key])
+            assertFalse(journal.exists)
+            assertFalse(prefsRollback.exists())
+        } finally {
+            prefs.edit().remove(key).commit()
+            prefsRollback.delete()
+            journal.clear()
+        }
+    }
+
+    private fun readHabitName(file: File): String =
+        SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { database ->
+            database.rawQuery("SELECT name FROM Habits", null).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                cursor.getString(0)
+            }
+        }
+
+    @Test
     fun testEvidenceOfExistingDatasetRefusesToCreateEmptyDatabase() {
         val testDbName = "guarded_test.db"
         val testDbFile = context.getDatabasePath(testDbName)

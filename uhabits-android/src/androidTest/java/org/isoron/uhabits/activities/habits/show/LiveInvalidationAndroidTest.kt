@@ -15,7 +15,7 @@ import androidx.test.uiautomator.Until
 import org.isoron.platform.time.getToday
 import org.isoron.platform.time.startOfLocalDay
 import org.isoron.uhabits.HabitsApplication
-import org.isoron.uhabits.activities.habits.show.views.TargetCardView
+import org.isoron.uhabits.activities.habits.show.views.intervalToLabel
 import org.isoron.uhabits.activities.habits.list.views.toShortString
 import org.isoron.uhabits.core.containers.HabitRef
 import org.isoron.uhabits.core.contribution.Contribution
@@ -116,7 +116,7 @@ class LiveInvalidationAndroidTest {
                     originalActivityInstance = activity
                     assertEquals(Lifecycle.State.RESUMED, activity.lifecycle.currentState)
                     assertFalse("Activity must not be finishing", activity.isFinishing)
-                    weeklyLabel = TargetCardView.intervalToLabel(activity.resources, 7)
+                    weeklyLabel = intervalToLabel(activity.resources, 7)
                 }
                 assertTargetChartValue(weeklyLabel, 70)
 

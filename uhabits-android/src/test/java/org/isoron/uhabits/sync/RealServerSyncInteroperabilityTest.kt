@@ -79,7 +79,7 @@ class RealServerSyncInteroperabilityTest {
             migrationsDir = File("uhabits-core/assets/main/migrations")
         }
         if (!migrationsDir.exists()) {
-            migrationsDir = File("c:/Users/Pavel/source/repos/uhabits-plus/uhabits-core/assets/main/migrations")
+            migrationsDir = File("../uhabits-core/assets/main/migrations").takeIf { it.isDirectory } ?: File("uhabits-core/assets/main/migrations")
         }
 
         db.migrateTo(DATABASE_VERSION) { v ->

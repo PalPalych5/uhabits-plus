@@ -285,7 +285,6 @@ class ComposeArchitectureGuardTest {
             "ListHabitsRootView.kt",
             "HabitCardView.kt",
             "ShowHabitView.kt",
-            "TimerCardView.kt",
             "TaskFocusBottomSheet.kt",
         )
 

@@ -140,7 +140,7 @@ class SyncCoordinatorNextTest {
             migrationsDir = File("uhabits-core/assets/main/migrations")
         }
         if (!migrationsDir.exists()) {
-            migrationsDir = File("c:/Users/Pavel/source/repos/uhabits-plus/uhabits-core/assets/main/migrations")
+            migrationsDir = File("../uhabits-core/assets/main/migrations").takeIf { it.isDirectory } ?: File("uhabits-core/assets/main/migrations")
         }
 
         db.migrateTo(DATABASE_VERSION) { v ->
@@ -660,10 +660,11 @@ class SyncCoordinatorNextTest {
 
         // 3. UserTask
         val taskId = "pre-existing-task"
+        val taskNotes = "Line 1\r\nLine 2\t\u0001 \"\\ \uD83D\uDE42"
         env.db.run(
             """INSERT INTO UserTasks (id, title, description, container_id, status, due_kind, due_date, due_time_millis, due_zone, completed_at, parent_task_id, sort_order, created_at, updated_at)
-               VALUES ('$taskId', 'Offline Task', 'Notes', '$containerUuid', 'PENDING', 'NONE', NULL, NULL, NULL, NULL, NULL, 0, 1000, 1000)"""
-        )
+               VALUES ('$taskId', 'Offline Task', ?, '$containerUuid', 'PENDING', 'NONE', NULL, NULL, NULL, NULL, NULL, 0, 1000, 1000)"""
+        ) { bindText(1, taskNotes) }
 
         // 4. FocusSession
         val focusSessionId = "offline-focus-1"
@@ -703,6 +704,9 @@ class SyncCoordinatorNextTest {
         val taskRecord = pendingAfter.first { it.entityType == "user_task" }
         val tPayload = JSONObject(taskRecord.payloadJson)
         assertEquals("Offline Task", tPayload.getString("title"))
+        assertEquals(taskNotes, tPayload.getString("description"))
+        assertTrue(taskRecord.payloadJson.none { it < ' ' })
+        assertEquals("1000", tPayload.get("updated_at"))
 
         env.coordinator.dispose()
         db.close()

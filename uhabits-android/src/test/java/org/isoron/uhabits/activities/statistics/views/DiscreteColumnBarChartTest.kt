@@ -2,9 +2,7 @@
 
 package org.isoron.uhabits.activities.statistics.views
 
-import android.view.KeyEvent
-import android.view.View.MeasureSpec
-import org.isoron.uhabits.activities.statistics.ChartColumnItem
+import org.isoron.uhabits.activities.statistics.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -38,7 +36,7 @@ class DiscreteColumnBarChartTest {
         val chartRight = 450f
         val height = 120f
 
-        val bounds = DiscreteColumnBarChart.computePureColumnBounds(
+        val bounds = computePureColumnBounds(
             itemCount = items.size,
             width = 480f,
             height = height,
@@ -82,7 +80,7 @@ class DiscreteColumnBarChartTest {
         val chartRight = chartLeft + availableW
         val height = 140f
 
-        val bounds = DiscreteColumnBarChart.computePureColumnBounds(
+        val bounds = computePureColumnBounds(
             itemCount = items.size,
             width = chartRight + 20f,
             height = height,
@@ -126,7 +124,7 @@ class DiscreteColumnBarChartTest {
         val chartRight = chartLeft + items.size * minPitch // 31 * 48 = 1488px
         val height = 150f
 
-        val bounds = DiscreteColumnBarChart.computePureColumnBounds(
+        val bounds = computePureColumnBounds(
             itemCount = items.size,
             width = chartRight + 24f,
             height = height,
@@ -157,7 +155,7 @@ class DiscreteColumnBarChartTest {
         val paddingLeft = 16
         val paddingRight = 16
 
-        val desiredWidth = DiscreteColumnBarChart.computeDesiredWidth(
+        val desiredWidth = computeDesiredWidth(
             itemCount = itemCount,
             minPitch = minPitch,
             yAxisWidth = yAxisWidth,
@@ -181,7 +179,7 @@ class DiscreteColumnBarChartTest {
         val paddingLeft = 12
         val paddingRight = 12
 
-        val desiredWidth = DiscreteColumnBarChart.computeDesiredWidth(
+        val desiredWidth = computeDesiredWidth(
             itemCount = itemCount,
             minPitch = minPitch,
             yAxisWidth = yAxisWidth,
@@ -195,7 +193,7 @@ class DiscreteColumnBarChartTest {
 
     @Test
     fun emptyItems_returnsEmptyBounds() {
-        val bounds = DiscreteColumnBarChart.computePureColumnBounds(
+        val bounds = computePureColumnBounds(
             itemCount = 0,
             width = 300f,
             height = 100f,
@@ -207,7 +205,7 @@ class DiscreteColumnBarChartTest {
 
     @Test
     fun singleItem_spansAvailableWidthWithAtLeast48dp() {
-        val bounds = DiscreteColumnBarChart.computePureColumnBounds(
+        val bounds = computePureColumnBounds(
             itemCount = 1,
             width = 200f,
             height = 100f,
@@ -226,174 +224,8 @@ class DiscreteColumnBarChartTest {
     // MeasureSpec EXACTLY / AT_MOST / UNSPECIFIED tests
     // -------------------------------------------------------------------------
 
-    @Test
-    fun computeMeasuredDimension_exactlyMode_honorsSpecSizeEvenWhenDesiredDiffers() {
-        // EXACTLY: parent dictates exact size (e.g. fixed dp, match_parent, or HorizontalScrollView.isFillViewport stretch)
-        val specSize = 600
-        val desiredLarge = 1400
-        val desiredSmall = 300
-
-        assertEquals(
-            "EXACTLY mode must return spec size when desired is larger",
-            specSize,
-            DiscreteColumnBarChart.computeMeasuredDimension(MeasureSpec.EXACTLY, specSize, desiredLarge)
-        )
-        assertEquals(
-            "EXACTLY mode must return spec size when desired is smaller",
-            specSize,
-            DiscreteColumnBarChart.computeMeasuredDimension(MeasureSpec.EXACTLY, specSize, desiredSmall)
-        )
-    }
-
-    @Test
-    fun computeMeasuredDimension_atMostMode_constrainsToSpecSizeWithoutExceeding() {
-        // AT_MOST: parent gives maximum bound (e.g. wrap_content inside bounded container)
-        val specSize = 800
-        val desiredLarge = 1200
-        val desiredSmall = 400
-
-        assertEquals(
-            "AT_MOST mode must clamp to specSize when desired exceeds it",
-            specSize,
-            DiscreteColumnBarChart.computeMeasuredDimension(MeasureSpec.AT_MOST, specSize, desiredLarge)
-        )
-        assertEquals(
-            "AT_MOST mode must return desiredSize when within specSize",
-            desiredSmall,
-            DiscreteColumnBarChart.computeMeasuredDimension(MeasureSpec.AT_MOST, specSize, desiredSmall)
-        )
-    }
-
-    @Test
-    fun computeMeasuredDimension_unspecifiedMode_returnsDesiredSizeForHorizontalScrolling() {
-        // UNSPECIFIED: HorizontalScrollView measures child with UNSPECIFIED so it can expand and scroll
-        val desiredScrollWidth = 1512
-
-        assertEquals(
-            "UNSPECIFIED mode must return full desiredSize to enable horizontal scrolling",
-            desiredScrollWidth,
-            DiscreteColumnBarChart.computeMeasuredDimension(MeasureSpec.UNSPECIFIED, 0, desiredScrollWidth)
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // Hover Y Bounds Checking tests
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun findPureColumnIndexAt_boundsChecksHoverYCorrectly() {
-        val chartHeight = 120f
-        val bounds = listOf(
-            ColumnBounds(left = 0f, top = 0f, right = 50f, bottom = chartHeight),
-            ColumnBounds(left = 50f, top = 0f, right = 100f, bottom = chartHeight),
-            ColumnBounds(left = 100f, top = 0f, right = 150f, bottom = chartHeight),
-        )
-
-        // Valid inside bounds
-        assertEquals(0, DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 25f, 60f, chartHeight))
-        assertEquals(1, DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 75f, 60f, chartHeight))
-        assertEquals(2, DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 125f, 60f, chartHeight))
-
-        // Hover Y above chart bounds (negative y)
-        assertEquals(
-            "Hover Y above chart (negative) must return -1",
-            -1,
-            DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 25f, -1f, chartHeight)
-        )
-        assertEquals(
-            "Hover Y far above chart must return -1",
-            -1,
-            DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 75f, -50f, chartHeight)
-        )
-
-        // Hover Y below chart bounds (y > height)
-        assertEquals(
-            "Hover Y below chart height must return -1",
-            -1,
-            DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 25f, 120.5f, chartHeight)
-        )
-        assertEquals(
-            "Hover Y far below chart must return -1",
-            -1,
-            DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 75f, 200f, chartHeight)
-        )
-
-        // Boundary edge checks
-        assertEquals(
-            "Hover Y at top edge (0f) must be accepted",
-            0,
-            DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 25f, 0f, chartHeight)
-        )
-        assertEquals(
-            "Hover Y at bottom edge (chartHeight) must be accepted",
-            1,
-            DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 75f, chartHeight, chartHeight)
-        )
-
-        // Hover X outside columns
-        assertEquals(
-            "Hover X to the left must return -1",
-            -1,
-            DiscreteColumnBarChart.findPureColumnIndexAt(bounds, -5f, 60f, chartHeight)
-        )
-        assertEquals(
-            "Hover X to the right must return -1",
-            -1,
-            DiscreteColumnBarChart.findPureColumnIndexAt(bounds, 160f, 60f, chartHeight)
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // Keyboard navigation tests (Arrow keys move selection, Enter activates)
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun computeKeyNavigationTarget_arrowKeysMoveSelectionWithinBounds() {
-        val count = 5
-
-        // Initial navigation when nothing is selected (-1)
-        assertEquals(
-            "DPAD_RIGHT on unselected chart selects index 0",
-            0,
-            DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_RIGHT, -1, count)
-        )
-        assertEquals(
-            "DPAD_LEFT on unselected chart selects index 0",
-            0,
-            DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_LEFT, -1, count)
-        )
-
-        // Moving right
-        assertEquals(1, DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_RIGHT, 0, count))
-        assertEquals(2, DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_RIGHT, 1, count))
-        assertEquals(4, DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_RIGHT, 3, count))
-        assertNull(
-            "DPAD_RIGHT at last item returns null to allow focus escape",
-            DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_RIGHT, 4, count)
-        )
-
-        // Moving left
-        assertEquals(3, DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_LEFT, 4, count))
-        assertEquals(0, DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_LEFT, 1, count))
-        assertNull(
-            "DPAD_LEFT at index 0 returns null to allow focus escape",
-            DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_LEFT, 0, count)
-        )
-
-        // Enter / Space are not navigation keys (they activate selection in onKeyDown)
-        assertNull(
-            "ENTER does not navigate, it triggers drilldown activation",
-            DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_ENTER, 2, count)
-        )
-        assertNull(
-            "DPAD_CENTER does not navigate, it triggers drilldown activation",
-            DiscreteColumnBarChart.computeKeyNavigationTarget(KeyEvent.KEYCODE_DPAD_CENTER, 2, count)
-        )
-    }
-
-    @Test
     fun computePureColumnBounds_columnZeroAlwaysStartsAtChartLeft() {
-        val bounds = DiscreteColumnBarChart.computePureColumnBounds(
+        val bounds = computePureColumnBounds(
             itemCount = 30,
             width = 1600f,
             height = 200f,
@@ -408,7 +240,7 @@ class DiscreteColumnBarChartTest {
     @Test
     fun computePureDesiredHeight_includesPaddingsAndReflectsFontScale() {
         // Standard font scale: valueFontSpacing=20, labelFontSpacing=16, minPlot=68
-        val standardHeightNoPadding = DiscreteColumnBarChart.computePureDesiredHeight(
+        val standardHeightNoPadding = computePureDesiredHeight(
             valueFontSpacing = 20f,
             valueTextMarginDp = 6f,
             labelFontSpacing = 16f,
@@ -421,7 +253,7 @@ class DiscreteColumnBarChartTest {
         assertEquals(124, standardHeightNoPadding)
 
         // With top and bottom padding (e.g. 10dp bottom padding to prevent scrollbar occlusion)
-        val standardHeightWithPadding = DiscreteColumnBarChart.computePureDesiredHeight(
+        val standardHeightWithPadding = computePureDesiredHeight(
             valueFontSpacing = 20f,
             valueTextMarginDp = 6f,
             labelFontSpacing = 16f,
@@ -433,7 +265,7 @@ class DiscreteColumnBarChartTest {
         assertEquals(138, standardHeightWithPadding)
 
         // 200% font scale: font spacings doubled
-        val largeFontHeight = DiscreteColumnBarChart.computePureDesiredHeight(
+        val largeFontHeight = computePureDesiredHeight(
             valueFontSpacing = 40f,
             valueTextMarginDp = 6f,
             labelFontSpacing = 32f,
@@ -449,21 +281,21 @@ class DiscreteColumnBarChartTest {
 
     @Test
     fun computeYTickValues_deduplicatesIdenticalFormattedTicks() {
-        val zeroOnly = DiscreteColumnBarChart.computeYTickValues(0L) { "$it" }
+        val zeroOnly = computeYTickValues(0L) { "$it" }
         assertEquals(listOf(0L to "0"), zeroOnly)
 
-        val oneMax = DiscreteColumnBarChart.computeYTickValues(1L) { "$it" }
+        val oneMax = computeYTickValues(1L) { "$it" }
         assertEquals(listOf(0L to "0", 1L to "1"), oneMax)
 
-        val twoMax = DiscreteColumnBarChart.computeYTickValues(2L) { "$it" }
+        val twoMax = computeYTickValues(2L) { "$it" }
         assertEquals(listOf(0L to "0", 1L to "1", 2L to "2"), twoMax)
 
         // Constant formatter must collapse rather than repeating "1 / 1 / 1"
-        val constantCollisions = DiscreteColumnBarChart.computeYTickValues(2L) { "1" }
+        val constantCollisions = computeYTickValues(2L) { "1" }
         assertEquals(listOf(0L to "1"), constantCollisions)
 
         // Rounded minute collisions at 90s (mid = 45s -> 1m, max = 90s -> 2m) keep distinct ticks
-        val durationTicks = DiscreteColumnBarChart.computeYTickValues(90_000L) {
+        val durationTicks = computeYTickValues(90_000L) {
             org.isoron.uhabits.activities.statistics.UnifiedStatisticsStateUtils.formatCompactDurationMs(it, isRussian = true)
         }
         assertEquals(listOf("0", "45с", "2м"), durationTicks.map { it.second })

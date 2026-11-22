@@ -26,7 +26,6 @@ import org.isoron.uhabits.HabitsApplication
 import org.isoron.uhabits.activities.common.dialogs.NumberDialog
 import org.isoron.uhabits.activities.habits.list.views.*
 import org.isoron.uhabits.activities.habits.show.ShowHabitActivity
-import org.isoron.uhabits.activities.habits.show.views.TimerCardView
 import org.isoron.uhabits.activities.main.MainActivity
 import org.isoron.uhabits.activities.main.MainDestination
 import org.isoron.uhabits.core.commands.Command

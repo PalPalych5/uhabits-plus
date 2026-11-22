@@ -171,7 +171,7 @@ class SettingsComponentsScreenshotTest {
             SettingsListContent(items = sampleHomeItems(), colors = lightCardsColors)
         }
         composeTestRule.onRoot().captureRoboImage(
-            "src/screenshotTest/screenshots/settings_home_light_cards.png",
+            "settings_home_light_cards.png",
         )
     }
 
@@ -181,7 +181,7 @@ class SettingsComponentsScreenshotTest {
             SettingsListContent(items = sampleHomeItems(), colors = amoledCardsColors)
         }
         composeTestRule.onRoot().captureRoboImage(
-            "src/screenshotTest/screenshots/settings_home_amoled_cards.png",
+            "settings_home_amoled_cards.png",
         )
     }
 
@@ -191,7 +191,7 @@ class SettingsComponentsScreenshotTest {
             SettingsListContent(items = sampleHomeItems(), colors = amoledClassicColors)
         }
         composeTestRule.onRoot().captureRoboImage(
-            "src/screenshotTest/screenshots/settings_home_amoled_classic.png",
+            "settings_home_amoled_classic.png",
         )
     }
 
@@ -201,7 +201,7 @@ class SettingsComponentsScreenshotTest {
             SettingsListContent(items = sampleDetailItems(), colors = darkCardsColors)
         }
         composeTestRule.onRoot().captureRoboImage(
-            "src/screenshotTest/screenshots/settings_detail_dark_cards.png",
+            "settings_detail_dark_cards.png",
         )
     }
 
@@ -235,7 +235,7 @@ class SettingsComponentsScreenshotTest {
             }
         }
         composeTestRule.onRoot().captureRoboImage(
-            "src/screenshotTest/screenshots/settings_phase5_tokens_amoled.png",
+            "settings_phase5_tokens_amoled.png",
         )
     }
 }

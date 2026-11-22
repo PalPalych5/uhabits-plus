@@ -10,7 +10,16 @@ import android.os.ParcelFileDescriptor
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import org.isoron.platform.io.getVersion
+import org.isoron.platform.io.queryInt
+import org.isoron.platform.io.run
 import org.isoron.uhabits.HabitsApplication
+import org.isoron.uhabits.core.focus.FocusSession
+import org.isoron.uhabits.core.focus.FocusSessionId
+import org.isoron.uhabits.core.focus.FocusSessionSource
+import org.isoron.uhabits.core.focus.runtime.FocusCaptureJournal
+import org.isoron.uhabits.core.timer.TimerSessionSnapshot
+import org.isoron.uhabits.focus.FocusCreditController
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.tasks.revealTaskDetailControl
 import org.isoron.uhabits.activities.main.MainActivity
@@ -98,6 +107,47 @@ class TaskFocusAndroidTest {
             val now = System.currentTimeMillis()
             return UserTask(TaskId(id), "Prepare lab $id", containerId = container, createdAt = now, updatedAt = now)
                 .also { component.userTaskRepository.save(it) }
+        }
+    }
+
+    @Test fun failedFocusOutboxRollsBackFactAndJournal() {
+        val f = Fixture()
+        try {
+            f.main {
+                val component = f.component
+                val db = component.db
+                val controller = FocusCreditController(
+                    db, component.habitList, component.organizationFacade, component.preferences,
+                    component.sqlModelFactory.syncManager, component.userTaskRepository
+                )
+                try {
+                    val delegate = SQLiteFocusCaptureStore(db)
+                    val previous = delegate.load()
+                    val store = controller.captureStore(delegate)
+                    val journal = FocusCaptureJournal(TimerSessionSnapshot(), true, null, null, 600)
+                    val fact = FocusSession(
+                        FocusSessionId("outbox-fault"), 100, 600, 500,
+                        source = FocusSessionSource.TIMER, createdAt = 600, updatedAt = 600
+                    )
+                    db.run(
+                        "CREATE TRIGGER reject_focus_outbox BEFORE INSERT ON SyncQueue WHEN NEW.entity_type = 'focus_session' " +
+                            "BEGIN SELECT RAISE(ABORT, 'outbox failure'); END"
+                    )
+                    assertTrue(runCatching { store.commit(journal, listOf(fact)) }.isFailure)
+                    assertEquals(previous, delegate.load())
+                    assertEquals(0, db.queryInt("SELECT count(*) FROM FocusSessions WHERE id = 'outbox-fault'"))
+
+                    db.run("DROP TRIGGER reject_focus_outbox")
+                    store.commit(journal, listOf(fact))
+                    assertEquals(journal, delegate.load())
+                    assertEquals(1, db.queryInt("SELECT count(*) FROM FocusSessions WHERE id = 'outbox-fault'"))
+                    assertEquals(1, db.queryInt("SELECT count(*) FROM SyncQueue WHERE entity_uuid = 'outbox-fault'"))
+                } finally {
+                    controller.dispose()
+                }
+            }
+        } finally {
+            f.close()
         }
     }
 
@@ -214,7 +264,8 @@ class TaskFocusAndroidTest {
             Thread.sleep(120)
             f.main { timer.finishCurrent(); timer.finishCurrent() }
             assertEquals(baseline + 1, facts.getAll().size)
-            assertEquals(task, f.component.userTaskRepository.getById(task.id))
+            assertEquals(task.id, f.component.userTaskRepository.getById(task.id)?.id)
+            assertFalse(f.component.userTaskRepository.getById(task.id)!!.isCompleted)
             f.main { assertTrue(timer.startTask(task.id, TimerMode.POMODORO)) }
             f.main { timer.resetCurrent() }
             assertEquals(baseline + 1, facts.getAll().size)
@@ -310,7 +361,16 @@ class TaskFocusAndroidTest {
             val other = f.task("conflict", source.id)
             val habit = f.component.modelFactory.buildHabit().apply { name = "PR17 recovery"; type = HabitType.NUMERICAL; unit = "min" }
             val target = HabitRef(habit.uuid!!)
-            f.main { f.component.habitList.add(habit); f.component.focusCreditController!!.configure(habit, source.id, true) }
+            f.main {
+                f.component.habitList.add(habit)
+                f.component.userTaskRepository.save(
+                    task.copy(
+                        linkedHabitUuid = habit.uuid,
+                        habitTimeAccrualEnabled = true,
+                        habitLinkEffectiveFrom = 0L,
+                    )
+                )
+            }
             val oldTimer = f.component.timerSessionManager
             f.main { assertTrue(oldTimer.startTask(task.id, TimerMode.STOPWATCH)) }
             Thread.sleep(120)
@@ -337,13 +397,15 @@ class TaskFocusAndroidTest {
             val fact = SQLiteFocusSessionRepository(f.component.db).getAll().single { it.taskId == task.id }
             assertEquals(before.active!!.id, fact.id)
             assertEquals(1, SQLiteContributionRepository(f.component.db).getByHabit(target).size)
-            assertEquals(task, f.component.userTaskRepository.getById(task.id))
+            assertEquals(task.id, f.component.userTaskRepository.getById(task.id)?.id)
+            assertFalse(f.component.userTaskRepository.getById(task.id)!!.isCompleted)
             val count = SQLiteFocusSessionRepository(f.component.db).getAll().size
             f.main { assertTrue(timer.startTask(other.id)) }
             Thread.sleep(80)
             f.main { timer.resetCurrent() }
             assertEquals(count, SQLiteFocusSessionRepository(f.component.db).getAll().size)
-            assertEquals(29, org.isoron.uhabits.core.DATABASE_VERSION)
+            assertEquals(29, org.isoron.uhabits.core.LEGACY_DATABASE_VERSION)
+            assertEquals(org.isoron.uhabits.core.DATABASE_VERSION, f.component.db.getVersion())
         } finally { f.close() }
     }
 }

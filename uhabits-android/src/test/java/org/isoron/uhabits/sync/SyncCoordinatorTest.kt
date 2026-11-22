@@ -2,6 +2,7 @@ package org.isoron.uhabits.sync
 
 import dev.mokkery.mock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.isoron.platform.io.*
 import org.isoron.platform.time.LocalDate
@@ -60,7 +61,7 @@ class SyncCoordinatorTest {
             migrationsDir = File("uhabits-core/assets/main/migrations")
         }
         if (!migrationsDir.exists()) {
-            migrationsDir = File("c:/Users/Pavel/source/repos/uhabits-plus/uhabits-core/assets/main/migrations")
+            migrationsDir = File("../uhabits-core/assets/main/migrations").takeIf { it.isDirectory } ?: File("uhabits-core/assets/main/migrations")
         }
 
         db.migrateTo(DATABASE_VERSION) { v ->
@@ -774,6 +775,89 @@ class SyncCoordinatorTest {
         org.junit.Assert.assertThrows(IllegalStateException::class.java) {
             runBlocking { org.isoron.uhabits.session.DisabledSyncBackend.pullChanges(config, session, 0L) }
         }
+    }
+
+    @Test
+    fun testScheduleBackgroundSyncWhileSyncingHandsOffToWorkerAndRespectsDispose() = runBlocking {
+        val db = createTestDatabase()
+        val modelFactory = SQLModelFactory(db)
+        val habitList = SQLiteHabitList(modelFactory)
+        val preferences = Preferences(org.isoron.uhabits.core.preferences.MemoryStorage()).apply {
+            isSyncEnabled = true
+            syncSupabaseUrl = "https://example.supabase.co"
+            syncSupabaseAnonKey = "anon-key"
+        }
+        val context = FakeContext()
+        val authStore = FakeSyncAuthStore(context).apply {
+            save(
+                SyncSession(
+                    accessToken = "token",
+                    refreshToken = "refresh",
+                    userId = "user-1",
+                    email = "user@example.com",
+                    expiresAtEpochSeconds = (System.currentTimeMillis() / 1000L) + 3600L
+                )
+            )
+        }
+        val pullStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val allowPullFinish = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val backend = object : SyncBackend {
+            override suspend fun signIn(config: SupabaseSyncConfig, email: String, password: String) = error("unused")
+            override suspend fun refreshSession(config: SupabaseSyncConfig, session: SyncSession) = session
+            override suspend fun signOut(session: SyncSession, config: SupabaseSyncConfig) {}
+            override suspend fun pushChanges(
+                config: SupabaseSyncConfig,
+                session: SyncSession,
+                deviceId: String,
+                records: List<org.isoron.uhabits.core.sync.SyncQueueRecord>
+            ) = SyncPushResult(emptyList())
+            override suspend fun pullChanges(config: SupabaseSyncConfig, session: SyncSession, afterLogId: Long): SyncPullResult {
+                pullStarted.complete(Unit)
+                allowPullFinish.await()
+                return SyncPullResult(emptyList(), afterLogId)
+            }
+        }
+        val coordinator = SyncCoordinator(
+            context = context,
+            modelFactory = modelFactory,
+            habitList = habitList,
+            preferences = preferences,
+            commandRunner = CommandRunner(CoroutineTaskRunner(Dispatchers.Unconfined, Dispatchers.Unconfined)),
+            widgetUpdater = FakeWidgetUpdater(context),
+            authStore = authStore,
+            backend = backend,
+            deviceIdProvider = DeviceIdProvider { "dev-1" }
+        )
+
+        // Start a manual sync and pause inside pullChanges while isSyncing == true.
+        val runJob = launch(Dispatchers.Default) {
+            coordinator.runSync(manual = true)
+        }
+        pullStarted.await()
+        assertTrue(coordinator.isSyncing)
+
+        // Request background sync while isSyncing == true; must NOT be dropped by ALREADY_SYNCING.
+        coordinator.scheduleBackgroundSync("during_active_sync")
+        assertTrue(coordinator.isPendingSync)
+
+        // Allow runSync to finish; its finally block must atomically hand off to a running worker.
+        allowPullFinish.complete(Unit)
+        runJob.join()
+        assertFalse(coordinator.isSyncing)
+        assertTrue(coordinator.syncWorkerRunning || coordinator.isPendingSync)
+
+        // Verify countPending() matches actual pending rows.
+        assertEquals(modelFactory.syncQueueRepository.findPending().size, modelFactory.syncQueueRepository.countPending())
+        assertTrue(modelFactory.syncQueueRepository.countPending() > 0)
+
+        // Verify dispose() clears pending/worker state and ignores subsequent requests.
+        coordinator.dispose()
+        assertFalse(coordinator.isPendingSync)
+        assertFalse(coordinator.syncWorkerRunning)
+        coordinator.scheduleBackgroundSync("after_dispose")
+        assertFalse(coordinator.isPendingSync)
+        assertFalse(coordinator.syncWorkerRunning)
+        db.close()
     }
 
 }

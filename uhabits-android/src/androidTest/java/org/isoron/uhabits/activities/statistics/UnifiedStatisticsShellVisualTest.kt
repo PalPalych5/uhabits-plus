@@ -2,6 +2,10 @@
 
 package org.isoron.uhabits.activities.statistics
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import org.isoron.uhabits.activities.tasks.tasksComposeNodes
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -103,6 +107,20 @@ class UnifiedStatisticsShellVisualTest {
         const val TASK_COMPLETED_TITLE = "Подготовить отчёт QA"
         const val TASK_OVERDUE_TITLE = "Проверить документацию"
         const val TASK_NODUE_TITLE = "Идея новой визуализации"
+    }
+
+    @Test
+    fun navigationAndDatasetReplacement() {
+        harness.guard()
+        val seed = seedSyntheticData()
+        QaActivityController().use { controller ->
+            navigateToStatistics(controller)
+            for (tab in UnifiedAnalyticsTab.entries) {
+                selectTab(controller, tab.ordinal)
+            }
+            verifyPendingDatasetReplacement(controller)
+            verifyOpenDialogDatasetSwitchRegression(controller, seed)
+        }
     }
 
     @Test
@@ -558,9 +576,19 @@ class UnifiedStatisticsShellVisualTest {
     }
 
     private fun selectTab(controller: QaActivityController, tabIndex: Int) {
-        device.selectStatisticsTab(tabIndex)
+        val tab = UnifiedAnalyticsTab.entries[tabIndex]
+        clickHeaderControl(controller, "unified_tab_${tab.name}")
+        assertTabSelected(controller, tab)
         idle()
         waitForSettled(controller)
+    }
+
+    private fun clickHeaderControl(controller: QaActivityController, tag: String) {
+        controller.onActivity { activity ->
+            val (node, _) = tasksComposeNodes(statsFragment(activity).requireView(), tag).first()
+            assertTrue("Statistics header action was not handled: $tag",
+                node.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke() == true)
+        }
     }
 
     private fun assertTabSelected(controller: QaActivityController, expectedTab: UnifiedAnalyticsTab) {
@@ -995,7 +1023,15 @@ class UnifiedStatisticsShellVisualTest {
         val replacement = previous.copy(datasetId = "qa-sheet-switch-${UUID.randomUUID()}")
 
         try {
-            openScopeBottomSheet()
+            clickHeaderControl(controller, "unified_scope")
+            idle()
+            controller.onActivity {
+                val manager = statsFragment(it).childFragmentManager
+                manager.executePendingTransactions()
+                val sheet = manager.findFragmentByTag(UnifiedStatisticsFiltersBottomSheet.TAG)
+                    as? UnifiedStatisticsFiltersBottomSheet
+                assertTrue("Dataset replacement requires an open Statistics filter sheet", sheet?.dialog?.isShowing == true)
+            }
 
             controller.onActivity {
                 application.switchDatasetSession(replacement)

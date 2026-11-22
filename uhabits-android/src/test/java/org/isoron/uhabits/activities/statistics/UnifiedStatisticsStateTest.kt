@@ -592,4 +592,23 @@ class UnifiedStatisticsStateTest {
         assertEquals("52м", cols.single().formattedValue)
         assertTrue(cols.single().contentDescription.contains("51 мин 30.2 с"))
     }
+
+    @Test
+    fun testUnifiedStatisticsFragment_reflectionBackingFieldsAndNonRuEnLocale() {
+        val requiredFields = listOf(
+            "currentTab",
+            "currentPeriod",
+            "currentScope",
+            "selectedHabitCadence",
+            "currentAnchorDate",
+            "lastKnownToday",
+            "publishedState\$delegate",
+        )
+        for (name in requiredFields) {
+            assertTrue("Backing field $name must exist for visual QA reflection",
+                runCatching { UnifiedStatisticsFragment::class.java.getDeclaredField(name) }.isSuccess)
+        }
+        val formattedDe = formatStatisticsDate(LocalDate(2026, 11, 22), java.util.Locale.GERMANY)
+        assertTrue(formattedDe.isNotBlank())
+    }
 }

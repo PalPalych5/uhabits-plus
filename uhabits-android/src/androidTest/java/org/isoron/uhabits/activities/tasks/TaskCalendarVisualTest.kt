@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import org.isoron.uhabits.activities.containers.ContainersActivity
+import org.isoron.uhabits.activities.habits.edit.EditHabitActivity
 
 /** Run explicitly with TaskDraftQaRunner on an owned, offline temporary AVD. */
 @RunWith(AndroidJUnit4::class)
@@ -163,6 +164,31 @@ class TaskCalendarVisualTest {
             item.click()
             idle()
             capture("containers-detail-subsections")
+
+            val addHabit = device.wait(Until.findObject(By.text("Добавить привычку")), 5000)
+            requireNotNull(addHabit).click()
+            idle()
+            fun editor(): EditHabitActivity {
+                var current: EditHabitActivity? = null
+                instrumentation.runOnMainSync {
+                    current = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<EditHabitActivity>().singleOrNull()
+                }
+                return requireNotNull(current)
+            }
+            val initial = editor()
+            instrumentation.runOnMainSync {
+                assertEquals(health.id.value, initial.containerId)
+                initial.recreate()
+            }
+            idle()
+            val recreated = editor()
+            instrumentation.runOnMainSync {
+                assertNotSame(initial, recreated)
+                assertEquals(health.id.value, recreated.containerId)
+            }
+            capture("habit-create-originating-container")
+            instrumentation.runOnMainSync { recreated.finish() }
         } finally {
             activity.finish()
         }

@@ -215,7 +215,7 @@ class TimerPersistenceSafetyTest : BaseAndroidJVMTest() {
             migrationsDir = File("uhabits-core/assets/main/migrations")
         }
         if (!migrationsDir.exists()) {
-            migrationsDir = File("c:/Users/Pavel/source/repos/uhabits-plus/uhabits-core/assets/main/migrations")
+            migrationsDir = File("../uhabits-core/assets/main/migrations").takeIf { it.isDirectory } ?: File("uhabits-core/assets/main/migrations")
         }
 
         memoryDb.migrateTo(DATABASE_VERSION) { v: Int ->
@@ -472,6 +472,8 @@ class TimerPersistenceSafetyTest : BaseAndroidJVMTest() {
 
         assertEquals(1, controllableTaskRunner.tasks.size)
         controllableTaskRunner.executeNext(shouldFail = false)
+        assertEquals(1, controllableTaskRunner.tasks.size)
+        controllableTaskRunner.executeNext(shouldFail = false)
 
         assertTrue("Retry callback should be called", retryCalled.get())
         // All 30 minutes credited to database entry
@@ -634,7 +636,7 @@ class TimerPersistenceSafetyTest : BaseAndroidJVMTest() {
     }
 
     @Test
-    fun callbackCommitFailureReportsDuplicateReplayRisk() {
+    fun callbackCommitFailureReplaysCreditWithoutAddingTimeAgain() {
         val habit = createHabit(isNumerical = true)
         val controllableTaskRunner = ControllableTaskRunner()
         val commandRunner = CommandRunner(controllableTaskRunner)
@@ -661,16 +663,20 @@ class TimerPersistenceSafetyTest : BaseAndroidJVMTest() {
         controllableTaskRunner.executeNext(shouldFail = false)
 
         assertTrue("Callback should be notified", callbackCalled.get())
-        assertNotNull("Should receive error about duplicate replay risk", errorRef.get())
         assertTrue("Error should be IOException", errorRef.get() is java.io.IOException)
-        assertTrue(
-            "Error message must document cross-storage atomicity limitation",
-            errorRef.get()?.message?.contains("Atomicity limitation") == true
-        )
+        val date = LocalDate(2026, 10, 31)
+        assertEquals(25000, habit.originalEntries.get(date).value)
 
-        // Repetition was written to database
-        val entry = habit.originalEntries.get(LocalDate(2026, 10, 31))
-        assertEquals(25000, entry.value)
+        testPrefs.commitShouldFailFilter = { false }
+        val restarted = createManager(commandRunner = commandRunner)
+        val retryError = AtomicReference<Throwable?>(null)
+        restarted.flushUnrecordedElapsed(habit.id!!) { retryError.set(it) }
+        assertEquals(1, controllableTaskRunner.tasks.size)
+        controllableTaskRunner.executeNext(shouldFail = false)
+
+        assertEquals(null, retryError.get())
+        assertEquals(25000, habit.originalEntries.get(date).value)
+        assertEquals(0L, restarted.getUnrecordedElapsedMillis(habit.id!!))
     }
 
     @Test

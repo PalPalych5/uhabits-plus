@@ -14,6 +14,7 @@ import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
 import org.isoron.uhabits.HabitsApplication
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.main.MainActivity
@@ -310,6 +311,38 @@ class TaskListVisualTest {
         }
     }
 
+    @Test fun bulkUndoRemainsAvailableAfterActivityRecreation() {
+        val harness = TaskDraftLifecycleTest()
+        bootstrapDisposableSession()
+        harness.guard()
+        val due = TaskDue.Day(TaskDueDate.parse(LocalDate.now().toString()))
+        val first = component.userTaskService.createTask("Bulk Undo first", due = due)
+        val second = component.userTaskService.createTask("Bulk Undo second", due = due)
+        harness.QaActivityController().use { controller ->
+            controller.onActivity { activity ->
+                activity.navigate(MainDestination.TASKS)
+                activity.supportFragmentManager.executePendingTransactions()
+            }
+            row(controller, first).longClick()
+            row(controller, second).click()
+            tagged("btnSelectionComplete").click()
+            val undoAction = By.res(context.packageName, "snackbar_action")
+            assertNotNull(device.wait(Until.findObject(undoAction), 5_000))
+            assertTrue(component.userTaskRepository.getById(first.id)!!.isCompleted)
+            assertTrue(component.userTaskRepository.getById(second.id)!!.isCompleted)
+
+            controller.recreate()
+
+            requireNotNull(device.wait(Until.findObject(undoAction), 5_000)) {
+                "The recreated Tasks view must show the same Undo"
+            }.click()
+            await {
+                component.userTaskRepository.getById(first.id)?.isCompleted == false &&
+                    component.userTaskRepository.getById(second.id)?.isCompleted == false
+            }
+        }
+    }
+
     @Test fun verifyPr8QuickActionsMultiSelectionAndUndo() {
         check(phase.matches(Regex("[a-zA-Z0-9_-]+")))
         setToday(org.isoron.platform.time.LocalDate(today.year, today.monthValue, today.dayOfMonth))
@@ -561,7 +594,8 @@ class TaskListVisualTest {
                 device.pressBack()
                 idle()
                 controller.onActivity { assertFalse(it.isFinishing) }
-                assertFalse("Back press must exit selection mode first", device.hasObject(By.res("tvSelectionCount")))
+                assertTrue("Back press must exit selection mode first",
+                    device.wait(Until.gone(By.res("tvSelectionCount")), 5_000))
 
                 // Select 2 tasks from different groups and perform bulk move to home + bulk due + bulk complete + Undo
                 row(controller, tInbox).longClick()

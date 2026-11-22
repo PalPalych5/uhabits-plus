@@ -91,12 +91,7 @@ internal fun UiDevice.selectStatisticsTab(index: Int) {
     for (attempt in 1..5) {
         try {
             val target = revealStatisticsControl(By.res(tag), "unified_tabs", Direction.RIGHT)
-            val bounds = target.visibleBounds
-            if (!bounds.isEmpty && bounds.width() > 0 && bounds.height() > 0) {
-                click(bounds.centerX(), bounds.centerY())
-            } else {
-                target.click()
-            }
+            target.click()
             if (wait(Until.hasObject(By.res(tag).selected(true)), 3_000)) return
         } catch (_: StaleObjectException) {
             // Recompose occurred during layout/event dispatch

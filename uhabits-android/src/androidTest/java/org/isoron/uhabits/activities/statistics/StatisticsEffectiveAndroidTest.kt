@@ -376,6 +376,12 @@ class StatisticsEffectiveAndroidTest {
                         }
                     }
                     collect(activity.window.decorView)
+                    val device = UiDevice.getInstance(instrumentation)
+                    device.findObjects(By.pkg(context.packageName)).forEach { obj ->
+                        try {
+                            obj.text?.takeIf { it.isNotBlank() }?.let { texts.add(it) }
+                        } catch (_: StaleObjectException) {}
+                    }
                     return texts
                 }
 

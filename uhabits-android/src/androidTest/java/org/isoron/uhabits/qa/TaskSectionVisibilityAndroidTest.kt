@@ -98,6 +98,10 @@ class TaskSectionVisibilityAndroidTest {
     @Test
     fun hideRestoreBranchAndPreserveTask() {
         checkAvdGuards()
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+            .edit()
+            .putString("pref_app_language", "ru-RU")
+            .commit()
         AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("ru-RU"))
 
         val component = HabitsApplication.component
@@ -152,11 +156,36 @@ class TaskSectionVisibilityAndroidTest {
             fun openDrawer() {
                 scenario.onActivity { fragment(it).openNavigation() }
                 instrumentation.waitForIdleSync()
+                device.waitForIdle()
             }
-            fun findRow(id: String): View? {
-                var row: View? = null
-                scenario.onActivity { row = fragment(it).requireView().findViewWithTag("container_row_$id") }
-                return row
+            fun findRow(id: String): androidx.test.uiautomator.UiObject2? {
+                val selector = By.res("container_row_$id")
+                fun isComfortablyVisible(obj: androidx.test.uiautomator.UiObject2): Boolean {
+                    val b = obj.visibleBounds
+                    return b.height() >= 32 && b.top >= device.displayHeight / 10 && b.bottom <= (device.displayHeight * 9) / 10
+                }
+                device.findObject(selector)?.takeIf(::isComfortablyVisible)?.let { return it }
+                val scroll = device.findObject(By.res("tasks_navigation_scroll"))
+                if (scroll != null) {
+                    for (dir in listOf(androidx.test.uiautomator.Direction.DOWN, androidx.test.uiautomator.Direction.UP)) {
+                        for (attempt in 1..6) {
+                            device.findObject(selector)?.takeIf(::isComfortablyVisible)?.let { return it }
+                            if (!scroll.scroll(dir, 0.7f)) break
+                        }
+                    }
+                }
+                val x = device.displayWidth / 3
+                val yTop = device.displayHeight / 4
+                val yBottom = (device.displayHeight * 3) / 4
+                for (attempt in 1..4) {
+                    device.findObject(selector)?.takeIf(::isComfortablyVisible)?.let { return it }
+                    device.swipe(x, yBottom, x, yTop, 15)
+                }
+                for (attempt in 1..4) {
+                    device.findObject(selector)?.takeIf(::isComfortablyVisible)?.let { return it }
+                    device.swipe(x, yTop, x, yBottom, 15)
+                }
+                return device.findObject(selector)
             }
             fun awaitRow(id: String, present: Boolean) {
                 val until = android.os.SystemClock.uptimeMillis() + 5000
@@ -167,11 +196,10 @@ class TaskSectionVisibilityAndroidTest {
                 assertEquals("Drawer row $id", present, findRow(id) != null)
             }
             fun openManagement() {
-                scenario.onActivity {
-                    val button = requireNotNull(fragment(it).requireView().findViewWithTag<View>("manage_hidden_sections_btn"))
-                    button.performClick()
+                val btn = requireNotNull(device.wait(Until.findObject(By.res("manage_hidden_sections_btn")), 5000)) {
+                    "Missing manage_hidden_sections_btn"
                 }
-                requireNotNull(device.wait(Until.findObject(By.text("Скрытые разделы")), 5000)).click()
+                btn.click()
                 assertNotNull(device.wait(Until.findObject(By.text("Скрытые разделы")), 5000))
             }
             fun clickText(text: String) {
@@ -222,12 +250,16 @@ class TaskSectionVisibilityAndroidTest {
                 if (lastEx != null) throw lastEx
             }
             fun closeManagement() { device.pressBack(); instrumentation.waitForIdleSync() }
-            fun hideSection(id: String) {
-                scenario.onActivity {
-                    val row = requireNotNull(fragment(it).requireView().findViewWithTag<View>("container_row_$id"))
-                    row.requestRectangleOnScreen(android.graphics.Rect(0, 0, row.width, row.height), true)
-                    row.performLongClick()
+            fun longPressRow(row: androidx.test.uiautomator.UiObject2) {
+                val c = row.visibleCenter
+                row.longClick()
+                if (device.wait(Until.findObject(By.textContains("Скрыть")), 1500) == null) {
+                    device.swipe(c.x, c.y, c.x, c.y, 100)
                 }
+            }
+            fun hideSection(id: String) {
+                val row = requireNotNull(findRow(id)) { "Missing drawer row $id" }
+                longPressRow(row)
                 clickText("Скрыть из задач")
                 openDrawer()
             }
@@ -275,10 +307,10 @@ class TaskSectionVisibilityAndroidTest {
             assertTrue(facade.availableContainers().any { it.key == parent.id.value })
 
             // Exercise the real context action, including selection fallback.
-            scenario.onActivity { fragment(it).requireView().findViewWithTag<View>("container_row_${parent.id.value}").performClick() }
+            requireNotNull(findRow(parent.id.value)).click()
             openDrawer()
             awaitRow(parent.id.value, true)
-            scenario.onActivity { fragment(it).requireView().findViewWithTag<View>("container_row_${parent.id.value}").performLongClick() }
+            longPressRow(requireNotNull(findRow(parent.id.value)))
             clickText("Скрыть из задач")
             scenario.onActivity {
                 val field = TasksFragment::class.java.getDeclaredField("selectedContainerFilter")
@@ -396,14 +428,14 @@ class TaskSectionVisibilityAndroidTest {
     fun oldArchiveRestoreAndLegacyCompatibility() {
         checkAvdGuards()
         val testDir = File(context.cacheDir, "old-archive-test-${UUID.randomUUID()}").apply { mkdirs() }
+        val prefs = context.getSharedPreferences("task_section_visibility_" + HabitsApplication.component.session.datasetId, Context.MODE_PRIVATE)
+        val hiddenBefore = prefs.getStringSet("hidden", emptySet()).orEmpty().toSet()
         try {
             // Create synthetic legacy v29 database backup (has Habits, Repetitions, HabitBlocks, no Containers/Tasks)
             val legacyDbFile = File(testDir, "legacy_v29.db")
             createLegacyV29Backup(legacyDbFile, "LegacyArchivedHabit")
 
             // Set up local task section visibility preference with synthetic container IDs from prior Next sessions
-            val component = HabitsApplication.component
-            val prefs = context.getSharedPreferences("task_section_visibility_" + component.session.datasetId, Context.MODE_PRIVATE)
             val syntheticHidden = setOf("old-container-uuid-1", "old-container-uuid-2")
             prefs.edit().putStringSet("hidden", syntheticHidden).commit()
 
@@ -437,6 +469,7 @@ class TaskSectionVisibilityAndroidTest {
                 reopened.close()
             }
         } finally {
+            prefs.edit().putStringSet("hidden", hiddenBefore).commit()
             testDir.deleteRecursively()
             val dbFile = DatabaseUtils.getDatabaseFile(context)
             val parent = dbFile.parentFile
@@ -545,6 +578,12 @@ class TaskSectionVisibilityAndroidTest {
             prefs.edit().putStringSet("hidden", setOf(hiddenKey)).commit()
 
             // 3. Create real versioned ZIP backup archive
+            val experimentPrefs = context.getSharedPreferences(
+                "uhabits_prefs_${component.session.preferencesNamespace}", Context.MODE_PRIVATE
+            )
+            val productionPrefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+            val productionTheme = productionPrefs.all["pref_theme"]
+            assertTrue(experimentPrefs.edit().putInt("pref_theme", 2).commit())
             val backupResult = BackupArchiveCreator.createArchive(context, backupZip)
             assertTrue("Backup ZIP must exist", backupZip.exists())
             assertTrue("Backup ZIP must not be empty", backupZip.length() > 0)
@@ -567,7 +606,10 @@ class TaskSectionVisibilityAndroidTest {
             assertNotNull(component.userTaskRepository.getById(canaryTask.id))
 
             // 6. EXECUTE SAFE REAL RESTORE PIPELINE
+            assertTrue(experimentPrefs.edit().putInt("pref_theme", 0).commit())
             DatabaseUtils.restoreDatabaseFromBackup(context, backupZip)
+            assertEquals(2, experimentPrefs.getInt("pref_theme", -1))
+            assertEquals(productionTheme, productionPrefs.all["pref_theme"])
 
             // Rebuild component after restore shutdown
             instrumentation.runOnMainSync {

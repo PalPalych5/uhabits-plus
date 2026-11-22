@@ -74,7 +74,7 @@ object EditHabitSteps {
 
     fun setReminder() {
         Espresso.onView(ViewMatchers.withId(R.id.reminderTimePicker)).perform(ViewActions.click())
-        Espresso.onView(ViewMatchers.withId(R.id.done_button)).perform(ViewActions.click())
+        Espresso.onView(ViewMatchers.withId(com.google.android.material.R.id.material_timepicker_ok_button)).perform(ViewActions.click())
     }
 
     fun clickReminderDays() {
