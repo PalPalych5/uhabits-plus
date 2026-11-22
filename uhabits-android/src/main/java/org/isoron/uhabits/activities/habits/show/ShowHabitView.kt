@@ -44,7 +44,6 @@ import org.isoron.uhabits.activities.habits.show.timer.TimerSessionManager
 import org.isoron.uhabits.core.timer.TimerMode
 import org.isoron.uhabits.activities.habits.show.views.HabitDetailsScreen
 import org.isoron.uhabits.activities.habits.show.views.ShowHabitToolbar
-import org.isoron.uhabits.activities.habits.show.views.TimerCardView
 import org.isoron.uhabits.activities.habits.show.views.TimerUiState
 import org.isoron.uhabits.activities.habits.show.views.computeTimerUiState
 import org.isoron.uhabits.activities.settings.SettingsThemePalette
@@ -109,9 +108,6 @@ class ShowHabitView(context: Context) : FrameLayout(context) {
     private var timerUiState by mutableStateOf<TimerUiState?>(null)
     private var timerAlertIssue by mutableStateOf<PomodoroAlertIssue?>(null)
 
-    // Dedicated timer card wrapper instance for contract & test compatibility
-    private val timerCardInstance = TimerCardView(context)
-    val timerCard: TimerCardView get() = timerCardInstance
     val currentTimerHabit: Habit? get() = habit
 
     private var presenter: ShowHabitPresenter? = null
@@ -276,8 +272,6 @@ class ShowHabitView(context: Context) : FrameLayout(context) {
         timerActiveColor = data.theme.color(data.color).toInt()
         val timerVisible = data.isNumerical && isTimerEnabled && habitUnit.isMinuteUnit()
         isTimerVisible = timerVisible
-        timerCardInstance.setColor(timerActiveColor)
-        timerCardInstance.visibility = if (timerVisible) View.VISIBLE else View.GONE
     }
 
     /** Integrity failure must not leave a previous/manual-only result visible. Editing stays manual. */
@@ -308,9 +302,6 @@ class ShowHabitView(context: Context) : FrameLayout(context) {
         manager.prepare(habit)
         if (isAttachedToWindow) manager.addListener(timerListener)
 
-        timerCardInstance.setNotificationPermissionRequester(requestNotificationPermission)
-        timerCardInstance.setAlertHealth(completionNotifier::health, onFixAlertIssue)
-        timerCardInstance.setHabit(habit, manager)
         syncTimerState()
     }
 
@@ -319,12 +310,10 @@ class ShowHabitView(context: Context) : FrameLayout(context) {
         isTimerEnabled = habit.timerEnabled
         this.habit = habit
         manager?.prepare(habit)
-        timerCardInstance.updateHabit(habit)
         syncTimerState()
     }
 
     fun refreshTimerAlertHealth() {
-        timerCardInstance.refreshAlertHealth()
         syncTimerState()
     }
 
@@ -341,7 +330,6 @@ class ShowHabitView(context: Context) : FrameLayout(context) {
             showCardBorders = palette.showHabitCardBorders
         )
         composeColors = habitColors
-        timerCardInstance.updateColors(habitColors)
     }
 
     fun setFocusProgress(progress: FocusProgressPresentation?, unavailable: Boolean = false) {

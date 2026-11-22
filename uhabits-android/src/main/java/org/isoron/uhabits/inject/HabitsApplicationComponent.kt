@@ -138,9 +138,17 @@ abstract class HabitsApplicationComponent(
         ) else null
     }
 
+    private val ensuredNextSchemas: Unit by lazy {
+        check(session.isNextArchitecture) { "Next schemas are unavailable in legacy production" }
+        OrganizationSchema.createSchema(providedDb)
+        FocusSessionSchema.createSchema(providedDb)
+        org.isoron.uhabits.core.contribution.sqlite.ContributionSchema.createSchema(providedDb)
+        org.isoron.uhabits.core.rules.sqlite.SourceRuleSchema.createSchema(providedDb)
+    }
+
     val focusSessionRepository: org.isoron.uhabits.core.focus.FocusSessionRepository? by lazy {
         if (session.isNextArchitecture) {
-            FocusSessionSchema.createSchema(providedDb)
+            ensuredNextSchemas
             org.isoron.uhabits.core.focus.sqlite.SQLiteFocusSessionRepository(providedDb)
         } else null
     }
@@ -149,8 +157,8 @@ abstract class HabitsApplicationComponent(
         val cQueries = organizationFacade.containerQueries
         val pQueries = organizationFacade.habitPlacementQueries
         if (session.isNextArchitecture && cQueries != null && pQueries != null) {
-            FocusSessionSchema.createSchema(providedDb)
-            org.isoron.uhabits.core.contribution.sqlite.ContributionSchema.createSchema(providedDb)
+            ensuredNextSchemas
+            // ContributionSchema ensured by ensuredNextSchemas
             val contribRepo = org.isoron.uhabits.core.contribution.sqlite.SQLiteContributionRepository(providedDb)
             val adjRepo = org.isoron.uhabits.core.models.projection.SQLiteHabitDayAdjustmentRepository(providedDb)
             val effectiveHabitValueService = org.isoron.uhabits.core.models.projection.EffectiveHabitValueService(contribRepo, adjustmentRepository = adjRepo)
@@ -168,6 +176,9 @@ abstract class HabitsApplicationComponent(
     val effectiveReadRevision = org.isoron.uhabits.core.models.projection.EffectiveReadRevision(session.datasetId)
     val workspaceReadRevision = org.isoron.uhabits.core.models.projection.EffectiveReadRevision(session.datasetId)
     val organizationReadRevision = org.isoron.uhabits.core.models.projection.EffectiveReadRevision(session.datasetId)
+    val taskBulkMutationCoordinator by lazy {
+        org.isoron.uhabits.activities.tasks.TaskBulkMutationCoordinator(session.datasetId, providedDb)
+    }
     val widgetRenderer by lazy { org.isoron.uhabits.widgets.WidgetRenderCoordinator(appContext, this) }
 
     val effectiveHabitReads: org.isoron.uhabits.focus.EffectiveHabitReadController? by lazy {
@@ -264,7 +275,7 @@ abstract class HabitsApplicationComponent(
         sqlModelFactory: SQLModelFactory
     ): HabitOrganizationFacade {
         return if (session.organizationAuthority == OrganizationAuthorityMode.CONTAINER_LOCAL) {
-            OrganizationSchema.createSchema(providedDb)
+            ensuredNextSchemas
             val store = SQLiteOrganizationStore(
                 providedDb,
                 syncManager = if (session.capabilities.syncEnabled && !session.isExperimental) sqlModelFactory.syncManager else null
@@ -307,7 +318,7 @@ abstract class HabitsApplicationComponent(
     open fun userTaskRepository(): UserTaskRepository {
         // Resolving a lazy Task dependency must never install an unversioned schema in v29.
         check(session.isNextArchitecture) { "UserTasks are unavailable in legacy production" }
-        UserTaskSchema.createSchema(providedDb)
+        ensuredNextSchemas
         return SQLiteUserTaskRepository(providedDb)
     }
 
@@ -315,8 +326,8 @@ abstract class HabitsApplicationComponent(
     @Provides
     open fun taskTagRepository(): org.isoron.uhabits.core.userTasks.tags.TaskTagRepository {
         check(session.isNextArchitecture) { "TaskTags are unavailable in legacy production" }
-        UserTaskSchema.createSchema(providedDb)
-        org.isoron.uhabits.core.userTasks.tags.TaskTagSchema.createSchema(providedDb)
+        ensuredNextSchemas
+        // TaskTagSchema ensured by ensuredNextSchemas via OrganizationSchema -> UserTaskSchema
         return org.isoron.uhabits.core.userTasks.tags.TaskTagRepository(
             db = providedDb,
             idGenerator = { Uuid.random().toHexString() },
@@ -365,7 +376,7 @@ abstract class HabitsApplicationComponent(
         deviceIdentityManager: DeviceIdentityManager
     ): TimerSessionManager {
         val capture = if (session.isNextArchitecture) {
-            FocusSessionSchema.createSchema(providedDb)
+            ensuredNextSchemas
             requireNotNull(focusCreditController).captureStore(SQLiteFocusCaptureStore(providedDb))
         } else null
         fun target(kind: FocusPrimaryTargetType, id: String, container: ContainerId?): FocusCaptureTarget {

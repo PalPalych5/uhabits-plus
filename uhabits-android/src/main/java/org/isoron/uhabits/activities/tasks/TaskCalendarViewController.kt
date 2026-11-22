@@ -87,6 +87,12 @@ class TaskCalendarViewController(
         composeState.value = buildUiState()
     }
 
+    internal fun clearFocusSessions() {
+        if (focusSessions.isEmpty()) return
+        focusSessions = emptyList()
+        render()
+    }
+
     private fun buildUiState(): TaskCalendarUiState {
         return TaskCalendarUiState(
             colors = UHabitComposeColors.fromPalette(palette),
@@ -114,16 +120,10 @@ class TaskCalendarViewController(
             locale = locale,
             onPreviousPeriod = { navigatePeriod(-1) },
             onNextPeriod = { navigatePeriod(1) },
-            onToday = {
-                selectedDay = getToday()
-                onDateChanged(selectedDay)
-                render()
-            },
+            onToday = { selectDate(getToday()) },
             onSelectDay = { day ->
                 if (selectedDay != day) {
-                    selectedDay = day
-                    onDateChanged(selectedDay)
-                    render()
+                    selectDate(day)
                 }
             },
             onModeChange = { nextMode ->
@@ -145,6 +145,13 @@ class TaskCalendarViewController(
             onTaskQuickMenu = onTaskQuickMenu,
             onHabitClick = onHabitClicked
         )
+    }
+
+    private fun selectDate(day: LocalDate) {
+        selectedDay = day
+        calendarMonth.set(day.year, day.month - 1, 1)
+        onDateChanged(day)
+        render()
     }
 
     private fun navigatePeriod(delta: Int) {

@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.first
 import org.isoron.uhabits.activities.settings.SettingsThemePalette
-import org.isoron.uhabits.activities.statistics.views.DiscreteColumnBarChart
 import kotlin.math.roundToInt
 
 @Composable
@@ -60,7 +59,9 @@ internal fun UnifiedStatisticsColumnChart(
 ) {
     if (columns.isEmpty()) return
     val density = LocalDensity.current
-    val ticks = DiscreteColumnBarChart.computeYTickValues(columns.maxOf { it.value }, valueFormatter ?: Long::toString)
+    val ticks = remember(columns, valueFormatter) {
+        computeYTickValues(columns.maxOf { it.value }, valueFormatter ?: Long::toString)
+    }
     val painter = remember(columns, density, palette, ticks) { StatisticsColumnPainter(columns, density, palette, ticks) }
 
     // Dates and the numeric axis retain the report's chronological plot coordinates.
@@ -69,7 +70,7 @@ internal fun UnifiedStatisticsColumnChart(
             if (!constraints.hasBoundedWidth) return@BoxWithConstraints
             val plotWidth = maxOf(constraints.maxWidth, painter.desiredWidth)
             val bounds = remember(painter, plotWidth) {
-                DiscreteColumnBarChart.computePureColumnBounds(
+                computePureColumnBounds(
                     columns.size, plotWidth.toFloat(), painter.height.toFloat(), painter.axisWidth,
                     (plotWidth - painter.endPadding).toFloat(),
                 )
@@ -156,7 +157,7 @@ private class StatisticsColumnPainter(
     private val rawMaxLong = items.maxOf { it.value }
     val axisWidth = ticks.maxOf { (_, label) -> gridTextPaint.measureText(label) } + dp(10f)
     val endPadding = dp(10f).roundToInt()
-    val height = DiscreteColumnBarChart.computePureDesiredHeight(
+    val height = computePureDesiredHeight(
         valueTextPaint.fontSpacing, dp(6f), labelTextPaint.fontSpacing, dp(14f), dp(68f), 0, 0,
     )
     val desiredWidth: Int = run {
@@ -167,7 +168,7 @@ private class StatisticsColumnPainter(
             items.maxOf { labelTextPaint.measureText(it.label) } + textPadding,
             items.maxOf { if (it.value > 0L) valueTextPaint.measureText(it.formattedValue) else 0f } + textPadding,
         )
-        DiscreteColumnBarChart.computeDesiredWidth(items.size, minPitch, axisWidth, 0, endPadding)
+        computeDesiredWidth(items.size, minPitch, axisWidth, 0, endPadding)
     }
 
     fun draw(canvas: AndroidCanvas, width: Int, height: Int, selectedIndex: Int) {
@@ -185,7 +186,7 @@ private class StatisticsColumnPainter(
         val bottomBaseline = height - bottomAxisMargin
         val maxBarHeight = (bottomBaseline - topPadding).coerceAtLeast(dp(20f))
 
-        val maxValue = (items.maxOfOrNull { it.value } ?: 0L).coerceAtLeast(1L).toFloat()
+        val maxValue = rawMaxLong.coerceAtLeast(1L).toFloat()
 
         // 1. Numeric Y scale grid lines & labels
         gridLinePaint.strokeWidth = dp(0.75f)
@@ -285,5 +286,86 @@ private class StatisticsColumnPainter(
                 }
             }
         }
+    }
+}
+
+internal data class ColumnBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val width: Float get() = (right - left).coerceAtLeast(0f)
+    val height: Float get() = (bottom - top).coerceAtLeast(0f)
+    fun centerX(): Float = (left + right) / 2f
+}
+
+internal fun computeYTickValues(rawMaxLong: Long, formatter: (Long) -> String): List<Pair<Long, String>> {
+    val result = mutableListOf<Pair<Long, String>>()
+    val seen = mutableSetOf<String>()
+    val zeroLabel = formatter(0L)
+    result.add(0L to zeroLabel)
+    seen.add(zeroLabel)
+
+    if (rawMaxLong > 0L) {
+        val topLabel = formatter(rawMaxLong)
+        if (rawMaxLong >= 2L) {
+            val midVal = rawMaxLong / 2L
+            val midLabel = formatter(midVal)
+            if (midVal in 1L until rawMaxLong && midLabel != topLabel && seen.add(midLabel)) {
+                result.add(midVal to midLabel)
+            }
+        }
+        if (seen.add(topLabel)) {
+            result.add(rawMaxLong to topLabel)
+        }
+    }
+    return result
+}
+
+internal fun computePureDesiredHeight(
+    valueFontSpacing: Float,
+    valueTextMarginDp: Float,
+    labelFontSpacing: Float,
+    bottomAxisMarginDp: Float,
+    minPlotHeightDp: Float,
+    paddingTop: Int,
+    paddingBottom: Int,
+): Int {
+    val valueTextMargin = valueFontSpacing + valueTextMarginDp
+    val bottomAxisMargin = labelFontSpacing + bottomAxisMarginDp
+    return (valueTextMargin + minPlotHeightDp + bottomAxisMargin + paddingTop + paddingBottom).roundToInt()
+}
+
+internal fun computeDesiredWidth(
+    itemCount: Int,
+    minPitch: Float,
+    yAxisWidth: Float,
+    paddingLeft: Int,
+    paddingRight: Int,
+    suggestedMinWidth: Int = 0
+): Int {
+    val totalColsW = (itemCount * minPitch).roundToInt()
+    val total = totalColsW + yAxisWidth.roundToInt() + paddingLeft + paddingRight
+    return maxOf(suggestedMinWidth, total)
+}
+
+internal fun computePureColumnBounds(
+    itemCount: Int,
+    width: Float,
+    height: Float,
+    chartLeft: Float,
+    chartRight: Float,
+): List<ColumnBounds> {
+    if (itemCount <= 0 || width <= 0f || height <= 0f) return emptyList()
+    val availableW = (chartRight - chartLeft).coerceAtLeast(0f)
+    val colW = availableW / itemCount
+    return (0 until itemCount).map { i ->
+        ColumnBounds(
+            left = chartLeft + i * colW,
+            top = 0f,
+            right = chartLeft + (i + 1) * colW,
+            bottom = height
+        )
     }
 }

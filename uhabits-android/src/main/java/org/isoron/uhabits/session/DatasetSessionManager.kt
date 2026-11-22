@@ -174,7 +174,7 @@ class DatasetSessionManager(
 
     override fun persistExperimentalSelection(metadata: ExperimentalDatasetMetadata) {
         // Selection must reach disk before the settings flow terminates this process.
-        sessionPrefs.edit()
+        check(sessionPrefs.edit()
             .putString(KEY_SELECTED_MODE, DatasetMode.CONTAINER_LOCAL_EXPERIMENTAL.name)
             .putString(KEY_DATASET_ID, metadata.datasetId)
             .putString(KEY_DATABASE_FILENAME, metadata.databaseFilename)
@@ -182,7 +182,7 @@ class DatasetSessionManager(
             .putString(KEY_SOURCE_SNAPSHOT_SHA, metadata.sourceSnapshotSha256)
             .putLong(KEY_CREATED_AT_MILLIS, metadata.createdAtMillis)
             .putInt(KEY_SCHEMA_VERSION, metadata.organizationSchemaVersion)
-            .commit()
+            .commit()) { "Не удалось сохранить выбор экспериментального датасета." }
     }
 
     override fun clearExperimentalSelection() {
@@ -237,9 +237,10 @@ class DatasetSessionManager(
             ?: return DatasetActivationResult.Blocked("Экспериментальный датасет не найден.")
         return when (val validation = validateExperimental(metadata)) {
             is DatasetValidationResult.Valid -> {
-                sessionPrefs.edit()
+                val committed = sessionPrefs.edit()
                     .putString(KEY_SELECTED_MODE, DatasetMode.CONTAINER_LOCAL_EXPERIMENTAL.name)
                     .commit()
+                if (!committed) return DatasetActivationResult.Blocked("Не удалось сохранить выбор экспериментального датасета.")
                 DatasetActivationResult.Success(DatasetSessionFactory.experimental(metadata))
             }
             is DatasetValidationResult.Invalid -> {
@@ -337,10 +338,9 @@ class DatasetSessionManager(
                 sourceSnapshotSha256 = plan.sourceSnapshotSha256,
                 createdAtMillis = System.currentTimeMillis()
             )
-            persistExperimentalSelection(metadata)
-
-            // Step 7: Initialize namespaced preferences with non-sensitive UI settings
+            // The persisted selection is the final step of publication.
             initializeExperimentalPreferences(metadata.datasetId)
+            persistExperimentalSelection(metadata)
 
             val session = DatasetSessionFactory.experimental(metadata)
             return DatasetActivationResult.Success(session)

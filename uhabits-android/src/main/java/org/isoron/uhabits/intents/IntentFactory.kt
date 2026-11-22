@@ -26,6 +26,7 @@ import me.tatarka.inject.annotations.Inject
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.about.AboutActivity
 import org.isoron.uhabits.activities.habits.edit.EditHabitActivity
+import org.isoron.uhabits.core.containers.ContainerId
 import org.isoron.uhabits.activities.habits.show.ShowHabitActivity
 import org.isoron.uhabits.activities.intro.IntroActivity
 import org.isoron.uhabits.activities.main.MainActivity
@@ -106,11 +107,17 @@ class IntentFactory() {
     fun startEditActivity(
         context: Context,
         habitType: Int,
-        createArchived: Boolean = false
+        createArchived: Boolean = false,
+        initialContainer: ContainerId? = null,
+        datasetId: String? = null
     ): Intent {
         val intent = startEditActivity(context)
         intent.putExtra("habitType", habitType)
         intent.putExtra("createArchived", createArchived)
+        if (initialContainer != null && datasetId != null) {
+            intent.putExtra(EditHabitActivity.EXTRA_INITIAL_CONTAINER_ID, initialContainer.value)
+            intent.putExtra(EditHabitActivity.EXTRA_INITIAL_CONTAINER_DATASET, datasetId)
+        }
         return intent
     }
 }

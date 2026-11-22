@@ -1,4 +1,4 @@
-/* Copyright (C) 2026 Loop Habit Tracker contributors. GPL-3.0-or-later. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 package org.isoron.uhabits.activities.common.dialogs
 
 import androidx.compose.runtime.Composable

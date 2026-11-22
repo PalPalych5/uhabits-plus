@@ -325,8 +325,6 @@ class MainActivity : AppCompatActivity(), MainNavigationHost, SettingsActionHand
         }
         val slide = dp(slideDistance) * if (direction >= 0) 1f else -1f
         isBottomTabTransitionRunning = true
-        (supportFragmentManager.findFragmentByTag(TAG_REPORTS) as? StatisticsFragment)?.onTabTransitionStarted()
-        (supportFragmentManager.findFragmentByTag(TAG_REPORTS) as? UnifiedStatisticsFragment)?.onTabTransitionStarted()
         updateBottomSelection(destination, animate = true)
 
         if (target is ListHabitsFragment) {
@@ -371,7 +369,6 @@ class MainActivity : AppCompatActivity(), MainNavigationHost, SettingsActionHand
                     resetFragmentRoot(sourceView)
                     resetFragmentRoot(targetView)
                     isBottomTabTransitionRunning = false
-                    (supportFragmentManager.findFragmentByTag(TAG_REPORTS) as? StatisticsFragment)?.onTabTransitionEnded()
                     (supportFragmentManager.findFragmentByTag(TAG_REPORTS) as? UnifiedStatisticsFragment)?.onTabTransitionEnded()
                 }
 
@@ -400,7 +397,6 @@ class MainActivity : AppCompatActivity(), MainNavigationHost, SettingsActionHand
                     resetFragmentRoot(sourceView)
                     resetFragmentRoot(targetView)
                     isBottomTabTransitionRunning = false
-                    (supportFragmentManager.findFragmentByTag(TAG_REPORTS) as? StatisticsFragment)?.onTabTransitionEnded()
                     (supportFragmentManager.findFragmentByTag(TAG_REPORTS) as? UnifiedStatisticsFragment)?.onTabTransitionEnded()
                 }
             })
@@ -573,7 +569,6 @@ class MainActivity : AppCompatActivity(), MainNavigationHost, SettingsActionHand
                         return
                     }
                     if (tabTransitionToken != token) {
-                        if (tabTransitionToken == token) isBottomTabTransitionRunning = false
                         return
                     }
                     val transaction = supportFragmentManager.beginTransaction()
@@ -1019,7 +1014,6 @@ class MainActivity : AppCompatActivity(), MainNavigationHost, SettingsActionHand
                 resetFragmentRoot(view)
             }
         }
-        (supportFragmentManager.findFragmentByTag(TAG_REPORTS) as? StatisticsFragment)?.onTabTransitionEnded()
         (supportFragmentManager.findFragmentByTag(TAG_REPORTS) as? UnifiedStatisticsFragment)?.onTabTransitionEnded()
     }
 

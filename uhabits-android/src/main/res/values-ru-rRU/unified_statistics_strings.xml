@@ -235,4 +235,21 @@
     <string name="unified_statistics_cycle_contribution_active">Активное начисление: +%1$s (%2$s)</string>
     <string name="unified_statistics_cycle_contribution_excluded">Исключено (SKIP/вне статистики): +%1$s (%2$s)</string>
     <string name="unified_statistics_cycle_contribution_revoked">Отозвано (Tombstone): -%1$s (%2$s)</string>
+
+    <!-- Redesign Strings -->
+    <string name="unified_statistics_pulse_title">Пульс периода</string>
+    <string name="unified_statistics_pulse_daily_label">Дневные цели</string>
+    <string name="unified_statistics_pulse_daily_empty">Нет дневных целей</string>
+    <string name="unified_statistics_pulse_tasks_overdue">Просрочено: %1$d</string>
+    <string name="unified_statistics_pulse_tasks_created">Создано: %1$d</string>
+    <string name="unified_statistics_dynamics_metric_habits">Привычки</string>
+    <string name="unified_statistics_dynamics_metric_tasks">Задачи</string>
+    <string name="unified_statistics_dynamics_metric_focus">Фокус</string>
+    <string name="unified_statistics_legend_done">Выполнено: %1$d</string>
+    <string name="unified_statistics_legend_missed">Не выполнено: %1$d</string>
+    <string name="unified_statistics_habits_progress_title">Прогресс и лимиты</string>
+    <string name="unified_statistics_tasks_empty_title">Задач в периоде нет</string>
+    <string name="unified_statistics_tasks_empty_subtitle">Выберите другой период или переключите фильтр на все разделы.</string>
+    <string name="unified_statistics_focus_by_source_title">Источник фокуса</string>
+    <string name="unified_statistics_sessions_pill">%1$d сессий</string>
 </resources>

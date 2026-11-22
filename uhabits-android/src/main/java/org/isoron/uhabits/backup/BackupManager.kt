@@ -72,7 +72,7 @@ class BackupManager(
         return try {
             val staged = stageToLocalTemp(entry)
             try {
-                DatabaseUtils.validateDatabaseBackup(staged)
+                DatabaseUtils.validateDatabaseBackup(staged, DatabaseUtils.resolveTargetVersion(context))
             } finally {
                 staged.delete()
             }
@@ -85,12 +85,9 @@ class BackupManager(
         val now = System.currentTimeMillis()
         val stagedSource = stageToLocalTemp(entry)
         try {
-            val validation = DatabaseUtils.validateDatabaseBackup(stagedSource)
-            require(validation.isValid) { validation.errorMessage ?: "Invalid backup" }
-            requireNotNull(validation.databaseVersion)
-            DatabaseUtils.restoreDatabaseFromBackup(context, stagedSource)
-            statusStore.recordSuccess(entry.location, stagedSource.length(), validation.databaseVersion, now)
-            return RestoreResult(validation.databaseVersion)
+            val databaseVersion = DatabaseUtils.restoreDatabaseFromBackup(context, stagedSource)
+            statusStore.recordSuccess(entry.location, stagedSource.length(), databaseVersion, now)
+            return RestoreResult(databaseVersion)
         } catch (e: Exception) {
             statusStore.recordFailure(e.message ?: "Restore failed", now)
             throw e

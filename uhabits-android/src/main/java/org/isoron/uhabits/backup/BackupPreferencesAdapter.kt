@@ -373,6 +373,6 @@ object BackupPreferencesAdapter {
                 editor.remove(key)
             }
         }
-        editor.commit()
+        check(editor.commit()) { "Failed to commit preference rollback" }
     }
 }

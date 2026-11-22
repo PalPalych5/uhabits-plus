@@ -26,10 +26,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -83,8 +85,6 @@ import java.util.Locale
 import java.util.concurrent.CancellationException
 import kotlin.math.roundToInt
 
-private typealias StatisticsReportContent = @Composable () -> Unit
-
 /**
  * Android unified statistics shell (PR14.2).
  * Hosts four analytic tabs: Overview, Habits, Tasks, Focus.
@@ -99,10 +99,26 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
         get() = app.component
 
     private val palette get() = MainTabsThemeBridge.resolve(requireContext())
-    private val isRussian get() = Locale.getDefault().language == "ru"
+    private val activeLocale: Locale
+        get() = context?.let { org.isoron.uhabits.activities.tasks.TaskDueDisplayFormatter.selectedLocale(it) }
+            ?: Locale.getDefault()
+    private val isRussian get() = activeLocale.language == "ru"
+
+    private data class RenderedBodyState(
+        val uiState: UnifiedReportUiState = UnifiedReportUiState.InitialLoading,
+        val tab: UnifiedAnalyticsTab = UnifiedAnalyticsTab.OVERVIEW,
+        val period: UnifiedPeriod = UnifiedPeriod.WEEK,
+        val scope: UnifiedScope = UnifiedScope.All,
+        val habitCadence: HabitCadence = HabitCadence.DAILY,
+        val overviewMetric: UnifiedStatisticsOverviewMetric = UnifiedStatisticsOverviewMetric.HABITS,
+        val today: LocalDate = LocalDate(2000, 1, 1),
+        val loadedReport: UnifiedStatisticsReport? = null,
+        val isRefreshing: Boolean = true,
+        val locale: Locale = Locale.getDefault(),
+    )
 
     private var headerState by mutableStateOf<UnifiedStatisticsHeaderState?>(null)
-    private var reportContent by mutableStateOf<StatisticsReportContent?>(null)
+    private var renderedState by mutableStateOf(RenderedBodyState())
 
     internal var currentTab: UnifiedAnalyticsTab = UnifiedAnalyticsTab.OVERVIEW
     private var currentPeriod: UnifiedPeriod = UnifiedPeriod.WEEK
@@ -142,16 +158,24 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
     @Volatile private var dbVersion: Long = 0L
     @Volatile private var activeReportGeneration: Int = 0
 
-    private var currentUiState: UnifiedReportUiState = UnifiedReportUiState.InitialLoading
-    private var currentLoadedReport: UnifiedStatisticsReport? = null
-    private var currentLoadedKey: UnifiedReportKey? = null
+    private data class PublishedReportState(
+        val uiState: UnifiedReportUiState = UnifiedReportUiState.InitialLoading,
+        val report: UnifiedStatisticsReport? = null,
+        val key: UnifiedReportKey? = null,
+        val nameSnapshot: StatisticsEntityNameSnapshot = StatisticsEntityNameSnapshot(),
+    )
+
+    private var publishedState by mutableStateOf(PublishedReportState())
+    private val currentUiState: UnifiedReportUiState get() = publishedState.uiState
+    private val currentLoadedReport: UnifiedStatisticsReport? get() = publishedState.report
+    private val currentLoadedKey: UnifiedReportKey? get() = publishedState.key
     private val scopeLabels = mutableMapOf<ContainerId, String>()
 
     // QA and audit internal state inspection fields
-    internal val currentState: UnifiedReportUiState get() = currentUiState
-    internal val lastReport: UnifiedStatisticsReport? get() = currentLoadedReport
-    internal val activeReport: UnifiedStatisticsReport? get() = currentLoadedReport
-    internal var nameSnapshot: StatisticsEntityNameSnapshot = StatisticsEntityNameSnapshot()
+    internal val currentState: UnifiedReportUiState get() = publishedState.uiState
+    internal val lastReport: UnifiedStatisticsReport? get() = publishedState.report
+    internal val activeReport: UnifiedStatisticsReport? get() = publishedState.report
+    internal val nameSnapshot: StatisticsEntityNameSnapshot get() = publishedState.nameSnapshot
     internal val currentPeriodValue: UnifiedPeriod get() = currentPeriod
     internal val currentScopeValue: UnifiedScope get() = currentScope
     internal val currentAnchorValue: LocalDate get() = currentAnchorDate
@@ -164,9 +188,18 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
     private var timedDeadlineRunnable: Runnable? = null
     private var midnightRunnable: Runnable? = null
 
-    private val dateFormatter: JavaLocalDateFormatter by lazy {
-        JavaLocalDateFormatter(Locale.getDefault())
-    }
+    private var cachedFormatterLocale: Locale? = null
+    private var cachedDateFormatter: JavaLocalDateFormatter? = null
+    private val dateFormatter: JavaLocalDateFormatter
+        get() {
+            val locale = activeLocale
+            val existing = cachedDateFormatter
+            if (existing != null && cachedFormatterLocale == locale) return existing
+            return JavaLocalDateFormatter(locale).also {
+                cachedFormatterLocale = locale
+                cachedDateFormatter = it
+            }
+        }
 
     // -------------------------------------------------------------------------
     // Time & Revision Listeners
@@ -202,9 +235,7 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                 activeReportGeneration++
                 cancelPendingReportUpdate()
                 cancelTimedDeadlineCallback()
-                currentLoadedReport = null
-                currentLoadedKey = null
-                currentUiState = UnifiedReportUiState.InitialLoading
+                publishedState = PublishedReportState()
                 bindReadObservers(null)
                 scopeLabels.clear()
                 if (!app.isDatasetRebuilding) {
@@ -214,7 +245,6 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                         lastDatasetId = newDataset
                         restorePreferencesForDataset(newDataset)
                     }
-                    updateHeaderLabels()
                     if (isResumed && !isHidden) requestReportUpdate("dataset_rebuilt", forceRefresh = true)
                 }
                 renderCurrentState()
@@ -227,10 +257,7 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
             mainHandler.post {
                 if (isResumed && !isHidden && isAdded) {
                     clampAnchorDate()
-                    currentLoadedReport = null
-                    currentLoadedKey = null
-                    currentUiState = UnifiedReportUiState.InitialLoading
-                    updateHeaderLabels()
+                    invalidateDisplayedReport()
                     renderCurrentState()
                     requestReportUpdate("preference_change", forceRefresh = true)
                     scheduleMidnightCallback()
@@ -245,7 +272,6 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
             lastKnownToday = today
             clampAnchorDate()
             invalidateDisplayedReport()
-            updateHeaderLabels()
             renderCurrentState()
             requestReportUpdate("midnight_or_time_change", forceRefresh = true)
             scheduleMidnightCallback()
@@ -292,7 +318,6 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        updateHeaderLabels()
         renderCurrentState()
     }
 
@@ -301,9 +326,7 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
         val currentDataset = component.session.datasetId
         if (currentDataset != lastDatasetId) {
             lastDatasetId = currentDataset
-            currentLoadedReport = null
-            currentLoadedKey = null
-            currentUiState = UnifiedReportUiState.InitialLoading
+            publishedState = PublishedReportState()
             restorePreferencesForDataset(currentDataset)
         }
 
@@ -355,7 +378,6 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
 
     override fun onDestroyView() {
         headerState = null
-        reportContent = null
         activeReportGeneration++
         cancelPendingReportUpdate()
         cancelTimedDeadlineCallback()
@@ -407,7 +429,6 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
         requestReportUpdate("host_explicit_refresh", forceRefresh = true)
     }
 
-    fun onTabTransitionStarted() {}
 
     fun onTabTransitionEnded() {
         if (isAdded && isResumed) {
@@ -418,10 +439,7 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
     fun applyScopedAll() {
         currentScope = UnifiedScope.All
         savePreferencesForCurrentScope()
-        currentLoadedReport = null
-        currentLoadedKey = null
-        currentUiState = UnifiedReportUiState.InitialLoading
-        updateHeaderLabels()
+        invalidateDisplayedReport()
         renderCurrentState()
         requestReportUpdate("scoped_all_applied")
     }
@@ -429,10 +447,7 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
     fun applyScopedUnassigned() {
         currentScope = UnifiedScope.Unassigned
         savePreferencesForCurrentScope()
-        currentLoadedReport = null
-        currentLoadedKey = null
-        currentUiState = UnifiedReportUiState.InitialLoading
-        updateHeaderLabels()
+        invalidateDisplayedReport()
         renderCurrentState()
         requestReportUpdate("scoped_unassigned_applied")
     }
@@ -441,10 +456,7 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
         currentScope = UnifiedScope.Container(containerId, includeDescendants)
         savePreferencesForCurrentScope()
         // Reset old mismatched report immediately when filter changes
-        currentLoadedReport = null
-        currentLoadedKey = null
-        currentUiState = UnifiedReportUiState.InitialLoading
-        updateHeaderLabels()
+        invalidateDisplayedReport()
         renderCurrentState()
         requestReportUpdate("scoped_container_applied")
     }
@@ -482,6 +494,7 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                         Column(
                             Modifier.fillMaxSize()
                                 .background(ComposeColor(resolveCanvasBackgroundColor(colors.isClassicSectionLayout)))
+                                .statusBarsPadding()
                                 .semantics { testTagsAsResourceId = true },
                         ) {
                             UnifiedStatisticsHeaderCompose(
@@ -502,7 +515,7 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                                         .verticalScroll(rememberScrollState())
                                         .padding(start = horizontal, end = horizontal, top = top, bottom = 24.dp),
                                 ) {
-                                    reportContent?.invoke()
+                                    RenderReportState(renderedState)
                                 }
                             }
                         }
@@ -540,15 +553,12 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
         clampAnchorDate()
         savePreferencesForAnchor()
         invalidateDisplayedReport()
-        updateHeaderLabels()
         renderCurrentState()
         requestReportUpdate(reason)
     }
 
     private fun invalidateDisplayedReport() {
-        currentLoadedReport = null
-        currentLoadedKey = null
-        currentUiState = UnifiedReportUiState.InitialLoading
+        publishedState = PublishedReportState()
     }
 
     private fun requestReportUpdate(reason: String, forceRefresh: Boolean = false) {
@@ -558,15 +568,18 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
 
         val runnable = Runnable {
             pendingReportRunnable = null
+            syncRenderedState()
             executeBackgroundReport(forceRefresh)
         }
         pendingReportRunnable = runnable
+        syncRenderedState()
         mainHandler.post(runnable)
     }
 
     private fun cancelPendingReportUpdate() {
         pendingReportRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingReportRunnable = null
+        syncRenderedState()
     }
 
     private fun captureRevisionTuple(targetComponent: HabitsApplicationComponent): StatisticsRevisionTuple {
@@ -604,10 +617,12 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
 
         if (!forceRefresh && currentLoadedKey == prelimKey && currentLoadedReport != null &&
             UnifiedStatisticsStateUtils.canReuseAt(currentLoadedReport!!, System.currentTimeMillis())) {
-            currentUiState = UnifiedReportUiState.Success(
-                report = currentLoadedReport!!,
-                isRefreshing = false,
-                renderedKey = currentLoadedKey!!,
+            publishedState = publishedState.copy(
+                uiState = UnifiedReportUiState.Success(
+                    report = publishedState.report!!,
+                    isRefreshing = false,
+                    renderedKey = publishedState.key!!,
+                )
             )
             scheduleTimedDueDeadline(currentLoadedReport!!)
             renderCurrentState()
@@ -618,19 +633,17 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
             it.period == prelimKey.period && it.from == prelimKey.from && it.to == prelimKey.to &&
                 it.scope == prelimKey.scope && it.calendarKey == prelimKey.calendarKey
         } == true
-        if (!sameContext) {
-            currentLoadedReport = null
-            currentLoadedKey = null
-        }
-        val hadPrevious = currentLoadedReport != null
-        if (hadPrevious) {
-            currentUiState = UnifiedReportUiState.Success(
-                report = currentLoadedReport!!,
-                isRefreshing = true,
-                renderedKey = currentLoadedKey ?: prelimKey,
+        val existing = if (sameContext) publishedState else PublishedReportState()
+        if (existing.report != null) {
+            publishedState = existing.copy(
+                uiState = UnifiedReportUiState.Success(
+                    report = existing.report,
+                    isRefreshing = true,
+                    renderedKey = existing.key ?: prelimKey,
+                )
             )
         } else {
-            currentUiState = UnifiedReportUiState.InitialLoading
+            publishedState = PublishedReportState()
         }
         renderCurrentState()
 
@@ -748,7 +761,9 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                                 val u = h.uuid ?: h.id?.toString()
                                 if (u != null) habitsMap[u] = h.name
                             }
-                            val containersMap = org.isoron.uhabits.core.containers.sqlite.SQLiteOrganizationStore(targetComponent.db)
+                            val containersMap = ((targetComponent.organizationFacade.containerQueries
+                                as? org.isoron.uhabits.core.containers.OrganizationStore)
+                                ?: org.isoron.uhabits.core.containers.sqlite.SQLiteOrganizationStore(targetComponent.db))
                                 .getAllContainers(includeDeleted = true).associate { it.id.value to it.name }
                             StatisticsEntityNameSnapshot(tasksMap, habitsMap, containersMap)
                         }.getOrNull()
@@ -773,22 +788,25 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                 val error = readError
 
                 if (report != null && key != null) {
-                    currentLoadedReport = report
-                    currentLoadedKey = key
-                    generatedNameSnapshot?.let { nameSnapshot = it }
-                    currentUiState = UnifiedReportUiState.Success(
+                    publishedState = PublishedReportState(
+                        uiState = UnifiedReportUiState.Success(
+                            report = report,
+                            isRefreshing = false,
+                            renderedKey = key,
+                        ),
                         report = report,
-                        isRefreshing = false,
-                        renderedKey = key,
+                        key = key,
+                        nameSnapshot = generatedNameSnapshot ?: StatisticsEntityNameSnapshot(),
                     )
                     if (requestedScope is UnifiedScope.Container) generatedScopeLabel?.let { scopeLabels[requestedScope.id] = it }
-                    updateHeaderLabels()
                     scheduleTimedDueDeadline(report)
                 } else if (error != null) {
-                    currentUiState = UnifiedReportUiState.Failure(
-                        message = error.message ?: getString(R.string.unified_statistics_state_failed),
-                        issues = (error as? org.isoron.uhabits.core.statistics.StatisticsReadInvalidatedException)?.let { emptyList() } ?: emptyList(),
-                        previousReport = currentLoadedReport,
+                    publishedState = publishedState.copy(
+                        uiState = UnifiedReportUiState.Failure(
+                            message = error.message ?: getString(R.string.unified_statistics_state_failed),
+                            issues = (error as? org.isoron.uhabits.core.statistics.StatisticsReadInvalidatedException)?.let { emptyList() } ?: emptyList(),
+                            previousReport = publishedState.report,
+                        )
                     )
                 }
                 renderCurrentState()
@@ -805,14 +823,15 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
     ): LocalDate? {
         val dates = mutableListOf<LocalDate>()
 
+        val habits = targetComponent.habitList.toList()
+
         // 1. Habit entries and explicit statistics start date (Canon C1)
-        targetComponent.habitList.toList().forEach { habit ->
+        habits.forEach { habit ->
             habit.effectiveStatisticsStartDate()?.let { dates.add(it) }
             habit.originalEntries.getEarliestDate()?.let { dates.add(it) }
         }
 
         // 2. Contribution ledger
-        val habits = targetComponent.habitList.toList()
         val refs = habits.mapNotNull { it.uuid?.let { u -> HabitRef(u) } }.toSet()
         if (refs.isNotEmpty()) {
             val ledger = targetComponent.contributionRepository?.getByHabitsInRange(
@@ -899,7 +918,6 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                 lastKnownToday = civilToday()
                 clampAnchorDate()
                 invalidateDisplayedReport()
-                updateHeaderLabels()
                 renderCurrentState()
                 requestReportUpdate("midnight_boundary_callback", forceRefresh = true)
             }
@@ -985,33 +1003,51 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
         )
     }
 
+    private fun syncRenderedState() {
+        renderedState = RenderedBodyState(
+            uiState = currentUiState,
+            tab = currentTab,
+            period = currentPeriod,
+            scope = currentScope,
+            habitCadence = selectedHabitCadence,
+            overviewMetric = selectedOverviewMetric,
+            today = lastKnownToday,
+            loadedReport = currentLoadedReport,
+            isRefreshing = isRefreshingState,
+            locale = activeLocale,
+        )
+    }
+
     private fun renderCurrentState() {
         if (view == null) return
         childFragmentManager.fragments.filterIsInstance<UnifiedStatisticsDrilldownBottomSheet>().forEach { it.refreshReport() }
         childFragmentManager.fragments.filterIsInstance<FocusSessionDetailBottomSheet>().forEach { it.invalidateReport(currentUiState) }
         childFragmentManager.fragments.filterIsInstance<UnifiedStatisticsCycleDetailBottomSheet>().forEach { it.invalidateReport(currentUiState) }
         updateHeaderLabels()
+        syncRenderedState()
+    }
 
-        reportContent = when (val state = currentUiState) {
-            is UnifiedReportUiState.InitialLoading -> null
+    @Composable
+    private fun RenderReportState(body: RenderedBodyState) {
+        when (val state = body.uiState) {
+            is UnifiedReportUiState.InitialLoading -> Unit
             is UnifiedReportUiState.Failure -> {
-                val previous = state.previousReport?.let(::buildDomainCards)
-                val failure = reportMessage(state.message.takeIf { previous == null }, showRetry = true)
-                val content: StatisticsReportContent = {
-                    previous?.invoke()
-                    failure()
+                val previous = state.previousReport
+                if (previous != null) {
+                    RenderDomainCards(previous, body)
                 }
-                content
+                RenderReportMessage(state.message.takeIf { previous == null }, showRetry = true)
             }
-            is UnifiedReportUiState.Success -> buildDomainCards(state.report)
+            is UnifiedReportUiState.Success -> RenderDomainCards(state.report, body)
         }
     }
 
-    private fun buildDomainCards(report: UnifiedStatisticsReport): StatisticsReportContent = when (currentTab) {
-        UnifiedAnalyticsTab.OVERVIEW -> buildOverviewTab(report)
-        UnifiedAnalyticsTab.HABITS -> buildHabitsTab(report)
-        UnifiedAnalyticsTab.TASKS -> buildTasksTab(report)
-        UnifiedAnalyticsTab.FOCUS -> buildFocusTab(report)
+    @Composable
+    private fun RenderDomainCards(report: UnifiedStatisticsReport, body: RenderedBodyState) = when (body.tab) {
+        UnifiedAnalyticsTab.OVERVIEW -> RenderOverviewTab(report, body)
+        UnifiedAnalyticsTab.HABITS -> RenderHabitsTab(report, body)
+        UnifiedAnalyticsTab.TASKS -> RenderTasksTab(report, body)
+        UnifiedAnalyticsTab.FOCUS -> RenderFocusTab(report, body)
     }
 
     private fun hasCadenceRowData(aggregate: HabitCadenceAggregate): Boolean =
@@ -1032,78 +1068,97 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
     }
 
     // 1. Overview Tab
-    private fun buildOverviewTab(report: UnifiedStatisticsReport): StatisticsReportContent {
+    @Composable
+    private fun RenderOverviewTab(report: UnifiedStatisticsReport, body: RenderedBodyState) {
         val habits = report.habits
         val tasks = report.tasks
         val focus = report.focus
         val chartPalette = palette
-        val russian = isRussian
-        val columns = mapOf(
-            UnifiedStatisticsOverviewMetric.HABITS to habits?.let {
+        val russian = body.locale.language == "ru"
+        val period = body.period
+        val today = body.today
+        val habitColumns = remember(habits, period, today, chartPalette, russian) {
+            habits?.let {
                 DiscreteChartBucketer.buildHabitColumns(
-                    currentPeriod, HabitCadence.DAILY, it, lastKnownToday, chartPalette, russian,
+                    period, HabitCadence.DAILY, it, today, chartPalette, russian,
                     includeUnknownSegment = false,
                 )
-            }.orEmpty(),
-            UnifiedStatisticsOverviewMetric.TASKS to tasks?.let {
-                DiscreteChartBucketer.buildTaskColumns(currentPeriod, it, lastKnownToday, russian)
-            }.orEmpty(),
-            UnifiedStatisticsOverviewMetric.FOCUS to focus?.let {
-                DiscreteChartBucketer.buildFocusColumns(currentPeriod, it, lastKnownToday, russian)
-            }.orEmpty(),
-        )
-        val availableMetrics = columns.filterValues { items -> items.any { it.value > 0L } }.keys.toList()
-        if (availableMetrics.isNotEmpty() && selectedOverviewMetric !in availableMetrics) {
-            selectedOverviewMetric = availableMetrics.first()
+            }.orEmpty()
+        }
+        val taskColumns = remember(tasks, period, today, russian) {
+            tasks?.let {
+                DiscreteChartBucketer.buildTaskColumns(period, it, today, russian)
+            }.orEmpty()
+        }
+        val focusColumns = remember(focus, period, today, russian) {
+            focus?.let {
+                DiscreteChartBucketer.buildFocusColumns(period, it, today, russian)
+            }.orEmpty()
+        }
+        val columns = remember(habitColumns, taskColumns, focusColumns) {
+            mapOf(
+                UnifiedStatisticsOverviewMetric.HABITS to habitColumns,
+                UnifiedStatisticsOverviewMetric.TASKS to taskColumns,
+                UnifiedStatisticsOverviewMetric.FOCUS to focusColumns,
+            )
+        }
+        val availableMetrics = remember(columns) {
+            columns.filterValues { items -> items.any { it.value > 0L } }.keys.toList()
+        }
+        val effectiveMetric = if (availableMetrics.isNotEmpty() && body.overviewMetric !in availableMetrics) {
+            availableMetrics.first().also { selectedOverviewMetric = it }
+        } else {
+            body.overviewMetric
+        }
+        val pulse = remember(report, russian) {
+            StatisticsRedesignModels.buildOverviewPulse(report, russian)
         }
         val state = UnifiedStatisticsOverviewState(
-            pulse = StatisticsRedesignModels.buildOverviewPulse(report, russian),
+            pulse = pulse,
             dailyOngoing = (habits?.daily?.ongoingCount ?: 0) > 0,
             hasTasks = tasks != null,
             hasFocus = focus != null,
             dailySatisfied = habits?.daily?.satisfiedCount ?: 0,
             dailyMissed = habits?.daily?.notSatisfiedCount ?: 0,
             metrics = availableMetrics,
-            selectedMetric = selectedOverviewMetric,
+            selectedMetric = effectiveMetric,
             canOpenHabitBreakdown = habits != null,
             emptyTasksLabel = if (russian) "В периоде пусто" else "None this period",
         )
-        val enabled = !isRefreshingState && currentLoadedReport === report
+        val enabled = !body.isRefreshing && body.loadedReport === report
         val successColor = ComposeColor(resolveToneColor(StatisticsRedesignModels.ProgressTone.SUCCESS))
         val dangerColor = ComposeColor(resolveToneColor(StatisticsRedesignModels.ProgressTone.DANGER))
-        return {
-            UnifiedStatisticsOverviewCompose(
-                state = state,
-                successColor = successColor,
-                dangerColor = dangerColor,
-                onTab = { tab ->
-                    if (tab == UnifiedAnalyticsTab.HABITS) selectedHabitCadence = HabitCadence.DAILY
-                    selectTab(tab)
-                },
-                onMetric = { metric ->
-                    if (metric != selectedOverviewMetric) {
-                        selectedOverviewMetric = metric
-                        renderCurrentState()
-                    }
-                },
-                chart = {
-                    val metric = state.selectedMetric
-                    val (chartTag, unit) = when (metric) {
-                        UnifiedStatisticsOverviewMetric.HABITS -> "overviewHabitsChart" to if (russian) "цели" else "goals"
-                        UnifiedStatisticsOverviewMetric.TASKS -> "overviewTasksChart" to if (russian) "шт." else "pcs"
-                        UnifiedStatisticsOverviewMetric.FOCUS -> "overviewFocusChart" to if (russian) "время" else "time"
-                    }
-                    UnifiedStatisticsColumnChart(
-                        chartTag, columns.getValue(metric), chartPalette, enabled,
-                        Modifier.padding(top = 4.dp, bottom = 6.dp),
-                        unitLabel = unit,
-                        valueFormatter = if (metric == UnifiedStatisticsOverviewMetric.FOCUS) {
-                            { value -> UnifiedStatisticsStateUtils.formatCompactDurationMs(value, russian) }
-                        } else null,
-                    ) { item -> openOverviewDrilldown(report, item, russian) }
-                },
-            )
-        }
+        UnifiedStatisticsOverviewCompose(
+            state = state,
+            successColor = successColor,
+            dangerColor = dangerColor,
+            onTab = { tab ->
+                if (tab == UnifiedAnalyticsTab.HABITS) selectedHabitCadence = HabitCadence.DAILY
+                selectTab(tab)
+            },
+            onMetric = { metric ->
+                if (metric != selectedOverviewMetric) {
+                    selectedOverviewMetric = metric
+                    syncRenderedState()
+                }
+            },
+            chart = {
+                val metric = state.selectedMetric
+                val (chartTag, unit) = when (metric) {
+                    UnifiedStatisticsOverviewMetric.HABITS -> "overviewHabitsChart" to if (russian) "цели" else "goals"
+                    UnifiedStatisticsOverviewMetric.TASKS -> "overviewTasksChart" to if (russian) "шт." else "pcs"
+                    UnifiedStatisticsOverviewMetric.FOCUS -> "overviewFocusChart" to if (russian) "время" else "time"
+                }
+                UnifiedStatisticsColumnChart(
+                    chartTag, columns.getValue(metric), chartPalette, enabled,
+                    Modifier.padding(top = 4.dp, bottom = 6.dp),
+                    unitLabel = unit,
+                    valueFormatter = if (metric == UnifiedStatisticsOverviewMetric.FOCUS) {
+                        { value -> UnifiedStatisticsStateUtils.formatCompactDurationMs(value, russian) }
+                    } else null,
+                ) { item -> openOverviewDrilldown(report, item, russian) }
+            },
+        )
     }
 
     private fun openOverviewDrilldown(report: UnifiedStatisticsReport, item: ChartColumnItem, russian: Boolean) {
@@ -1123,21 +1178,29 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
     }
 
     // 2. Habits Tab
-    private fun buildHabitsTab(report: UnifiedStatisticsReport): StatisticsReportContent {
+    @Composable
+    private fun RenderHabitsTab(report: UnifiedStatisticsReport, body: RenderedBodyState) {
         val habits = report.habits
 
         if (habits == null || habits.dataState == StatisticsDataState.UNAVAILABLE) {
-            return reportMessage(getString(R.string.unified_statistics_domain_failed), showRetry = true)
+            RenderReportMessage(getString(R.string.unified_statistics_domain_failed), showRetry = true)
+            return
         }
 
         if (habits.dataState == StatisticsDataState.EMPTY && habits.allCycles.isEmpty() && habits.habitSummaries.isEmpty()) {
-            return reportMessage(getString(R.string.unified_statistics_habits_empty))
+            RenderReportMessage(getString(R.string.unified_statistics_habits_empty))
+            return
         }
 
-        val activeCadences = listOf(HabitCadence.DAILY, HabitCadence.WEEKLY, HabitCadence.MONTHLY)
-            .filter { hasCadenceTabData(habits, it) }.ifEmpty { listOf(HabitCadence.DAILY) }
-        if (selectedHabitCadence !in activeCadences) selectedHabitCadence = activeCadences.first()
-        val cadence = selectedHabitCadence
+        val activeCadences = remember(habits) {
+            listOf(HabitCadence.DAILY, HabitCadence.WEEKLY, HabitCadence.MONTHLY)
+                .filter { hasCadenceTabData(habits, it) }.ifEmpty { listOf(HabitCadence.DAILY) }
+        }
+        val cadence = if (body.habitCadence in activeCadences) {
+            body.habitCadence
+        } else {
+            activeCadences.first().also { selectedHabitCadence = it }
+        }
         val aggregate = when (cadence) {
             HabitCadence.DAILY -> habits.daily
             HabitCadence.WEEKLY -> habits.weekly
@@ -1150,7 +1213,8 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
             HabitCadence.MONTHLY -> R.string.unified_statistics_cadence_monthly to "habitCadenceMonthlyRow"
             HabitCadence.UNSUPPORTED -> R.string.unified_statistics_cadence_unsupported to "habitCadenceOtherRow"
         }
-        val russian = isRussian
+        val locale = body.locale
+        val russian = locale.language == "ru"
         val headline = if (aggregate.knownCount > 0) {
             "${(aggregate.satisfiedCount.toDouble() / aggregate.knownCount * 100).roundToInt()}%"
         } else getString(if (aggregate.ongoingCount > 0) R.string.unified_statistics_habits_ongoing_in_progress
@@ -1159,38 +1223,49 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
             else if (russian) "${aggregate.satisfiedCount} из ${aggregate.knownCount}"
             else "${aggregate.satisfiedCount}/${aggregate.knownCount}"
         val chartPalette = palette
-        val columns = DiscreteChartBucketer.buildHabitColumns(
-            currentPeriod, cadence, habits, lastKnownToday, chartPalette, russian, includeUnknownSegment = false,
-        )
-        val trend = StatisticsRedesignModels.buildHabitsTrendSummary(cadence, habits, lastKnownToday, russian)
-        val progressCycles = StatisticsRedesignModels.selectCyclesForProgressSection(habits, cadence, limit = Int.MAX_VALUE)
-        val preview = progressCycles.take(4).map {
-            val row = StatisticsRedesignModels.buildHabitProgressRow(it, report.context, ::formatStatisticsDate, russian)
-            row to ComposeColor(resolveToneColor(row.tone))
+        val period = body.period
+        val today = body.today
+        val columns = remember(habits, cadence, period, today, chartPalette, russian) {
+            DiscreteChartBucketer.buildHabitColumns(
+                period, cadence, habits, today, chartPalette, russian, includeUnknownSegment = false,
+            )
+        }
+        val trend = remember(habits, cadence, today, russian) {
+            StatisticsRedesignModels.buildHabitsTrendSummary(cadence, habits, today, russian)
+        }
+        val progressCycles = remember(habits, cadence) {
+            StatisticsRedesignModels.selectCyclesForProgressSection(habits, cadence, limit = Int.MAX_VALUE)
+        }
+        val preview = remember(progressCycles, report.context, chartPalette, locale) {
+            progressCycles.take(4).map {
+                val row = StatisticsRedesignModels.buildHabitProgressRow(it, report.context, { d -> formatStatisticsDate(d, locale) }, russian)
+                row to ComposeColor(resolveToneColor(row.tone))
+            }
         }
         val progressTitle = if (report.context.to < report.context.habitToday && habits.ongoingCycles.isEmpty()) {
             R.string.unified_statistics_habits_historical_cycles_title
         } else R.string.unified_statistics_habits_progress_title
-        val totalHabitCount = habits.habitSummaries.distinctBy { it.habitUuid }.size
-        val enabled = !isRefreshingState && currentLoadedReport === report
+        val totalHabitCount = remember(habits.habitSummaries) {
+            habits.habitSummaries.distinctBy { it.habitUuid }.size
+        }
+        val enabled = !body.isRefreshing && body.loadedReport === report
         val pillSurface = ComposeColor(resolvePillSurfaceColor())
         val pillBorder = ComposeColor(resolvePillBorderColor())
 
         fun canOpen() = !isRefreshingState && currentLoadedReport === report
 
-        return {
-            UnifiedStatisticsCards {
-                UnifiedStatisticsCard(Modifier.testTag("habitCadenceCard")) {
-                    UnifiedStatisticsCadences(activeCadences, cadence) { selected ->
-                        if (selectedHabitCadence != selected) {
-                            selectedHabitCadence = selected
-                            renderCurrentState()
-                        }
+        UnifiedStatisticsCards {
+            UnifiedStatisticsCard(Modifier.testTag("habitCadenceCard")) {
+                UnifiedStatisticsCadences(activeCadences, cadence) { selected ->
+                    if (selectedHabitCadence != selected) {
+                        selectedHabitCadence = selected
+                        syncRenderedState()
                     }
-                    UnifiedStatisticsCadenceHeadline(tag, headline, fraction, enabled) {
-                        if (canOpen()) UnifiedStatisticsDrilldownBottomSheet.showForHabitCycles(
-                            childFragmentManager, getString(label), "", HabitsDrilldownDescriptor.CadenceCycles(cadence),
-                        )
+                }
+                UnifiedStatisticsCadenceHeadline(tag, headline, fraction, enabled) {
+                    if (canOpen()) UnifiedStatisticsDrilldownBottomSheet.showForHabitCycles(
+                        childFragmentManager, getString(label), "", HabitsDrilldownDescriptor.CadenceCycles(cadence),
+                    )
                     }
                     if (columns.any { it.value > 0L }) {
                         UnifiedStatisticsColumnChart("habitCadenceChart", columns, chartPalette, enabled,
@@ -1231,45 +1306,53 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                         }
                     }
                 }
-                UnifiedStatisticsHabitActions(totalHabitCount, enabled, pillSurface, pillBorder,
-                    onAll = {
-                        if (canOpen()) UnifiedStatisticsDrilldownBottomSheet.showForHabitList(
-                            childFragmentManager, getString(R.string.unified_statistics_habits_preview_title), "",
-                        )
-                    },
-                    onCompare = { startActivity(component.intentFactory.startCompareHabitsActivity(requireContext())) },
-                )
-            }
+            UnifiedStatisticsHabitActions(totalHabitCount, enabled, pillSurface, pillBorder,
+                onAll = {
+                    if (canOpen()) UnifiedStatisticsDrilldownBottomSheet.showForHabitList(
+                        childFragmentManager, getString(R.string.unified_statistics_habits_preview_title), "",
+                    )
+                },
+                onCompare = { startActivity(component.intentFactory.startCompareHabitsActivity(requireContext())) },
+            )
         }
     }
 
     // 3. Tasks Tab
-    private fun buildTasksTab(report: UnifiedStatisticsReport): StatisticsReportContent {
+    @Composable
+    private fun RenderTasksTab(report: UnifiedStatisticsReport, body: RenderedBodyState) {
         val tasks = report.tasks
 
         if (tasks == null || tasks.dataState == StatisticsDataState.UNAVAILABLE) {
-            return reportMessage(getString(R.string.unified_statistics_domain_failed), showRetry = true)
+            RenderReportMessage(getString(R.string.unified_statistics_domain_failed), showRetry = true)
+            return
         }
 
+        val locale = body.locale
+        val russian = locale.language == "ru"
+        val period = body.period
+        val today = body.today
         if (tasks.dataState == StatisticsDataState.EMPTY && tasks.completedCount == 0 && tasks.createdCount == 0 &&
             tasks.dueSummary.totalCount == 0 && tasks.noDueSummary.totalCount == 0
         ) {
-            val emptyModel = StatisticsRedesignModels.buildTasksEmptyState(currentScope, currentPeriod, isRussian)
-            return {
-                UnifiedStatisticsTasksEmptyCompose(emptyModel) {
-                    currentScope = UnifiedScope.All
-                    savePreferencesForCurrentScope()
-                    invalidateDisplayedReport()
-                    renderCurrentState()
-                    requestReportUpdate("scope_reset_empty_tasks")
-                }
+            val emptyModel = remember(body.scope, period, russian) {
+                StatisticsRedesignModels.buildTasksEmptyState(body.scope, period, russian)
             }
+            UnifiedStatisticsTasksEmptyCompose(emptyModel) {
+                currentScope = UnifiedScope.All
+                savePreferencesForCurrentScope()
+                invalidateDisplayedReport()
+                renderCurrentState()
+                requestReportUpdate("scope_reset_empty_tasks")
+            }
+            return
         }
 
-        val enabled = !isRefreshingState && currentLoadedReport === report
+        val enabled = !body.isRefreshing && body.loadedReport === report
         val chartPalette = palette
         val overdueCount = tasks.dueSummary.pendingOverdueNowCount
-        val taskColumns = DiscreteChartBucketer.buildTaskColumns(currentPeriod, tasks, lastKnownToday, isRussian)
+        val taskColumns = remember(tasks, period, today, russian) {
+            DiscreteChartBucketer.buildTaskColumns(period, tasks, today, russian)
+        }
         val title = getString(R.string.unified_statistics_overview_tasks_title)
         val dueSum = tasks.dueSummary
         val noDueSum = tasks.noDueSummary
@@ -1323,9 +1406,8 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
             UnifiedStatisticsDrilldownBottomSheet.showForTasks(childFragmentManager, title, subtitle, descriptor)
         }
 
-        return {
-            UnifiedStatisticsCards {
-                UnifiedStatisticsCard(
+        UnifiedStatisticsCards {
+            UnifiedStatisticsCard(
                     Modifier.testTag("unified_tasks_t1_card"),
                     enabled = enabled,
                     onClick = {
@@ -1388,39 +1470,47 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                         openTasks(noDueTitle, getString(R.string.unified_statistics_tasks_nodue_total_format, noDueSum.totalCount),
                             TasksDrilldownDescriptor.NoDueCohort(TasksDrilldownDescriptor.NoDueSegmentFilter.ALL_NO_DUE))
                     },
-                    onSegment = { segment ->
-                        openTasks(noDueTitle, "${segment.label}: ${segment.count}", segment.descriptor)
-                    },
-                )
-            }
+                onSegment = { segment ->
+                    openTasks(noDueTitle, "${segment.label}: ${segment.count}", segment.descriptor)
+                },
+            )
         }
     }
 
     // 4. Focus Tab
-    private fun buildFocusTab(report: UnifiedStatisticsReport): StatisticsReportContent {
+    @Composable
+    private fun RenderFocusTab(report: UnifiedStatisticsReport, body: RenderedBodyState) {
         val focus = report.focus
 
         if (focus == null || focus.dataState == StatisticsDataState.UNAVAILABLE) {
-            return reportMessage(getString(R.string.unified_statistics_domain_failed), showRetry = true)
+            RenderReportMessage(getString(R.string.unified_statistics_domain_failed), showRetry = true)
+            return
         }
 
         if (focus.dataState == StatisticsDataState.EMPTY && focus.sessionCount == 0) {
-            return reportMessage(getString(R.string.unified_statistics_focus_empty))
+            RenderReportMessage(getString(R.string.unified_statistics_focus_empty))
+            return
         }
 
-        val enabled = !isRefreshingState && currentLoadedReport === report
+        val enabled = !body.isRefreshing && body.loadedReport === report
         val chartPalette = palette
-        val russian = isRussian
-        val pulse = StatisticsRedesignModels.buildOverviewPulse(report, russian)
-        val chart = DiscreteChartBucketer.buildFocusColumns(currentPeriod, focus, lastKnownToday, russian)
+        val locale = body.locale
+        val russian = locale.language == "ru"
+        val period = body.period
+        val today = body.today
+        val pulse = remember(report, russian) {
+            StatisticsRedesignModels.buildOverviewPulse(report, russian)
+        }
+        val chart = remember(focus, period, today, russian) {
+            DiscreteChartBucketer.buildFocusColumns(period, focus, today, russian)
+        }
 
         fun openFocus(title: String, subtitle: String, descriptor: FocusDrilldownDescriptor) {
             if (isRefreshingState || currentLoadedReport !== report) return
             UnifiedStatisticsDrilldownBottomSheet.showForFocus(childFragmentManager, title, subtitle, descriptor)
         }
 
-        return {
-            UnifiedStatisticsCards {
+        UnifiedStatisticsCards {
                 val totalLabel = stringResource(R.string.unified_statistics_focus_total_duration_title)
                 val sessions = stringResource(R.string.unified_statistics_sessions_pill, focus.sessionCount)
                 UnifiedStatisticsCard(
@@ -1495,15 +1585,14 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
                             UnifiedStatisticsFocusBreakdownRow("target-type:${item.targetType?.name ?: "UNKNOWN"}", source, "$duration · $count",
                                 enabled,
                                 onClick = {
-                                    openFocus(getString(R.string.unified_statistics_drilldown_target_title, source), duration,
-                                        FocusDrilldownDescriptor.TargetType(item.targetType))
-                                })
+                            openFocus(getString(R.string.unified_statistics_drilldown_target_title, source), duration,
+                                FocusDrilldownDescriptor.TargetType(item.targetType))
+                        })
                         }
                     }
                 }
             }
         }
-    }
 
     private fun resolvePillSurfaceColor(): Int {
         return when {
@@ -1539,7 +1628,8 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
         onCardCornersChanged()
     }
 
-    private fun reportMessage(message: String?, showRetry: Boolean = false): StatisticsReportContent = {
+    @Composable
+    private fun RenderReportMessage(message: String?, showRetry: Boolean = false) {
         UnifiedStatisticsReportMessageCompose(message, onRetry = if (showRetry) ::refresh else null)
     }
 
@@ -1579,10 +1669,7 @@ class UnifiedStatisticsFragment : Fragment(), ModelObservable.Listener, Preferen
             currentScope = newScope
             savePreferencesForCurrentScope()
             // Reset old mismatched report immediately
-            currentLoadedReport = null
-            currentLoadedKey = null
-            currentUiState = UnifiedReportUiState.InitialLoading
-            updateHeaderLabels()
+            invalidateDisplayedReport()
             renderCurrentState()
             requestReportUpdate("scope_changed")
         }

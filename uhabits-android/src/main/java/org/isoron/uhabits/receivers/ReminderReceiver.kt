@@ -43,7 +43,7 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         if (context == null || intent == null) return
         if (intent.action == null) return
-        val app = context.applicationContext as HabitsApplication
+        val app = context.applicationContext as? HabitsApplication ?: return
         val appComponent = app.component
         setToday(computeToday(appComponent.preferences.midnightDelayHours, 0))
         if (!appComponent.session.capabilities.remindersEnabled) {

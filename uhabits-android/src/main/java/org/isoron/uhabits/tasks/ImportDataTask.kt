@@ -28,6 +28,7 @@ import org.isoron.uhabits.core.models.ModelFactory
 import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.models.sqlite.SQLModelFactory
 import org.isoron.uhabits.core.models.sqlite.SQLiteHabitList
+import org.isoron.uhabits.core.sync.withCapturePausedSuspend
 import org.isoron.uhabits.core.tasks.Task
 
 class ImportDataTask(

@@ -204,6 +204,7 @@
     <string name="sync_result_success">Синхронизация завершена: отправлено %1$d, получено %2$d.</string>
     <string name="sync_error_config_missing">Настройки синхронизации не заданы.</string>
     <string name="sync_error_already_syncing">Синхронизация уже выполняется.</string>
+    <string name="sync_error_previous_account_pending">Войдите в прежний аккаунт синхронизации и отправьте ожидающие изменения перед сменой аккаунта.</string>
     <string name="sync_error_session_unavailable">Сессия авторизации недоступна. Пожалуйста, войдите снова.</string>
     <string name="sync_result_signed_in">Вход для синхронизации выполнен.</string>
     <string name="sync_result_signed_out">Вы вышли из синхронизации на этом устройстве.</string>

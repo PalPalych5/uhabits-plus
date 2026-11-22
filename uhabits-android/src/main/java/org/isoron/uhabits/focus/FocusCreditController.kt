@@ -4,7 +4,7 @@ package org.isoron.uhabits.focus
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import org.isoron.platform.io.run
+import org.isoron.platform.io.runInTransaction
 import org.isoron.platform.time.getToday
 import org.isoron.uhabits.core.containers.ContainerId
 import org.isoron.uhabits.core.containers.HabitRef
@@ -130,42 +130,28 @@ class FocusCreditController(
                 it.primaryTargetType == org.isoron.uhabits.core.focus.FocusPrimaryTargetType.TASK ||
                     (it.primaryTargetType == null && it.taskId != null)
             }
-            if (hasTaskFact) {
-                val insertedContributions = mutableListOf<org.isoron.uhabits.core.contribution.Contribution>()
-                db.run("SAVEPOINT live_task_capture_commit")
-                try {
-                    delegate.commit(journal, facts)
-                    val now = System.currentTimeMillis()
-                    facts.forEach { fact ->
-                        if (fact.primaryTargetType == org.isoron.uhabits.core.focus.FocusPrimaryTargetType.TASK ||
-                            (fact.primaryTargetType == null && fact.taskId != null)
-                        ) {
-                            val outcomes = attribution.attributeSession(fact, now, isLiveCapture = true)
-                            outcomes.forEach { outcome ->
-                                if (outcome is org.isoron.uhabits.core.rules.AttributionOutcome.Attributed && outcome.wasInserted) {
-                                    insertedContributions.add(outcome.contribution)
-                                }
+            db.runInTransaction {
+                delegate.commit(journal, facts)
+                val now = System.currentTimeMillis()
+                facts.forEach { fact ->
+                    syncManager?.enqueueFocusSession(fact, notifyQueueAppended = null)
+                    if (fact.primaryTargetType == org.isoron.uhabits.core.focus.FocusPrimaryTargetType.TASK ||
+                        (fact.primaryTargetType == null && fact.taskId != null)
+                    ) {
+                        attribution.attributeSession(fact, now, isLiveCapture = true).forEach { outcome ->
+                            if (outcome is org.isoron.uhabits.core.rules.AttributionOutcome.Attributed && outcome.wasInserted) {
+                                syncManager?.enqueueContribution(outcome.contribution, notifyQueueAppended = null)
                             }
                         }
                     }
-                    db.run("RELEASE SAVEPOINT live_task_capture_commit")
-                } catch (error: Throwable) {
-                    try { db.run("ROLLBACK TO SAVEPOINT live_task_capture_commit") }
-                    finally { db.run("RELEASE SAVEPOINT live_task_capture_commit") }
-                    throw error
                 }
-
-                // Post-commit side effects: strictly outside rollback try.
-                // Enqueue failures or notification errors must never roll back committed facts or propagate to timer engine.
-                runCatching {
-                    facts.forEach { fact -> syncManager?.enqueueFocusSession(fact) }
-                    insertedContributions.forEach { contribution -> syncManager?.enqueueContribution(contribution) }
-                    notifyChanged()
-                }.onFailure { Log.w(TAG, "Post-commit notification failed", it) }
+            }
+            if (facts.isEmpty()) return
+            runCatching { syncManager?.onQueueAppended?.invoke() }
+                .onFailure { Log.w(TAG, "Focus sync scheduling failed", it) }
+            if (hasTaskFact) {
+                notifyChanged()
             } else {
-                delegate.commit(journal, facts)
-                if (facts.isEmpty()) return
-                facts.forEach { fact -> syncManager?.enqueueFocusSession(fact) }
                 runCatching {
                     closeUnavailableRules()
                     facts.forEach { fact ->

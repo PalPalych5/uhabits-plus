@@ -27,7 +27,6 @@ import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
-import org.isoron.platform.io.runInTransaction
 import org.isoron.uhabits.HabitsApplication
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.dialogs.CustomDialogs
@@ -70,6 +69,26 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
 
     private var currentFocusSummary: String? = null
     private var currentSaveStatus: String = ""
+
+    private data class TaskDetailReferenceSnapshot(
+        val containerId: ContainerId?,
+        val containerItem: Pair<String, org.isoron.uhabits.core.models.PaletteColor?>?,
+        val tagIds: Set<String>,
+        val tagItems: List<TagItemState>,
+        val subtaskItems: List<SubtaskItemState>,
+        val orgRevision: Long,
+        val workspaceRevision: Long
+    )
+
+    private var referenceSnapshot: TaskDetailReferenceSnapshot? = null
+    private val referenceRevisionListener: () -> Unit = {
+        saveHandler.post {
+            if (isAdded && viewReady) {
+                referenceSnapshot = null
+                updateUiState()
+            }
+        }
+    }
 
     private var uiState by mutableStateOf<TaskDetailUiState?>(null)
 
@@ -231,7 +250,7 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
                             colors = composeColors,
                             onTitleChange = { newTitle ->
                                 currentTitle = newTitle
-                                updateUiState()
+                                uiState = uiState?.copy(title = newTitle, canCreate = newTitle.isNotBlank())
                                 if (!isCreateMode) {
                                     saveHandler.removeCallbacks(pendingSave)
                                     saveHandler.postDelayed(pendingSave, 400L)
@@ -239,7 +258,7 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
                             },
                             onNotesChange = { newNotes ->
                                 currentNotes = newNotes
-                                updateUiState()
+                                uiState = uiState?.copy(notes = newNotes)
                                 if (!isCreateMode) {
                                     saveHandler.removeCallbacks(pendingSave)
                                     saveHandler.postDelayed(pendingSave, 400L)
@@ -341,6 +360,17 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
 
     override fun onStart() {
         super.onStart()
+        if (::launchComponent.isInitialized) {
+            launchComponent.organizationReadRevision.addListener(referenceRevisionListener)
+            launchComponent.workspaceReadRevision.addListener(referenceRevisionListener)
+            val snap = referenceSnapshot
+            if (snap != null && (snap.orgRevision != launchComponent.organizationReadRevision.value ||
+                    snap.workspaceRevision != launchComponent.workspaceReadRevision.value)
+            ) {
+                referenceSnapshot = null
+                if (viewReady) updateUiState()
+            }
+        }
         if (!isCreateMode && ::launchComponent.isInitialized && launchComponent.session.isNextArchitecture) {
             val id = taskId
             timerActiveForTask = id != null && launchComponent.timerSessionManager.snapshot().let {
@@ -424,18 +454,74 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
     override fun onStop() {
         super.onStop()
         if (::launchComponent.isInitialized) {
+            launchComponent.organizationReadRevision.removeListener(referenceRevisionListener)
+            launchComponent.workspaceReadRevision.removeListener(referenceRevisionListener)
             launchComponent.timerSessionManager.removeListener(timerListener)
             launchComponent.focusCreditController?.removeObserver(focusCreditObserver)
         }
+    }
+
+    private fun ensureReferenceSnapshot(): TaskDetailReferenceSnapshot {
+        val orgRev = launchComponent.organizationReadRevision.value
+        val wsRev = launchComponent.workspaceReadRevision.value
+        val existing = referenceSnapshot
+        if (existing != null &&
+            existing.containerId == selectedContainerId &&
+            existing.tagIds == selectedTagIds &&
+            existing.orgRevision == orgRev &&
+            existing.workspaceRevision == wsRev
+        ) {
+            return existing
+        }
+
+        val containerItem = selectedContainerId?.let { cid ->
+            if (launchComponent.session.isNextArchitecture) {
+                val path = organizationFacade.containerPath(cid)
+                path.lastOrNull()?.takeIf {
+                    it.id == cid && path.first().parentId == null && path.none { node -> node.isArchived }
+                }?.let { it.name to it.color }
+            } else {
+                organizationFacade.availableContainers().find { it.key == cid.value }?.let { it.name to it.color }
+            }
+        }
+
+        val tagItems = if (selectedTagIds.isEmpty()) emptyList() else {
+            val tags = if (isCreateMode) launchComponent.taskTagRepository.getAll()
+            else currentTask?.let { launchComponent.taskTagRepository.getTags(it.id) }.orEmpty()
+            val tagsById = tags.associateBy { it.id }
+            selectedTagIds.mapNotNull { tagId ->
+                tagsById[tagId]?.let { TagItemState(id = it.id, name = it.name, color = null) }
+            }
+        }
+
+        val subtaskItems = if (isCreateMode) {
+            emptyList()
+        } else {
+            val task = currentTask
+            if (task != null) {
+                launchComponent.userTaskRepository.getSubtasks(task.id).map {
+                    SubtaskItemState(id = it.id.value, title = it.title, isCompleted = it.isCompleted)
+                }
+            } else emptyList()
+        }
+
+        return TaskDetailReferenceSnapshot(
+            containerId = selectedContainerId,
+            containerItem = containerItem,
+            tagIds = selectedTagIds,
+            tagItems = tagItems,
+            subtaskItems = subtaskItems,
+            orgRevision = orgRev,
+            workspaceRevision = wsRev
+        ).also { referenceSnapshot = it }
     }
 
     private fun updateUiState() {
         if (!isAdded || context == null) return
         val context = requireContext()
 
-        val containerItem = selectedContainerId?.let { cid ->
-            organizationFacade.availableContainers().find { it.key == cid.value }
-        }
+        val snapshot = ensureReferenceSnapshot()
+        val containerItem = snapshot.containerItem
 
         val formattedDue = TaskDueDisplayFormatter.format(context, selectedDue)
         val isOverdue = when (val due = selectedDue) {
@@ -448,24 +534,14 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
             TaskDue.None -> false
         }
 
-        val allTags = launchComponent.taskTagRepository.getAll().associateBy { it.id }
-        val tagItems = selectedTagIds.mapNotNull { tagId ->
-            allTags[tagId]?.let { tag ->
-                TagItemState(id = tag.id, name = tag.name, color = null)
-            }
-        }
+        val tagItems = snapshot.tagItems
 
         val subtaskItems = if (isCreateMode) {
             draftSubtasks.mapIndexed { idx, sub ->
                 SubtaskItemState(id = idx.toString(), title = sub.title, isCompleted = sub.isCompleted)
             }
         } else {
-            val task = currentTask
-            if (task != null) {
-                launchComponent.userTaskRepository.getSubtasks(task.id).map {
-                    SubtaskItemState(id = it.id.value, title = it.title, isCompleted = it.isCompleted)
-                }
-            } else emptyList()
+            snapshot.subtaskItems
         }
 
         val linkedHabitState = selectedLinkedHabitUuid?.let { uuid ->
@@ -491,8 +567,8 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
             due = selectedDue,
             dueFormatted = formattedDue,
             isOverdue = isOverdue,
-            containerName = containerItem?.name,
-            containerColor = containerItem?.color?.let { TaskThemeUtils.resolvePaletteColor(context, it, palette.accent) },
+            containerName = containerItem?.first,
+            containerColor = containerItem?.second?.let { TaskThemeUtils.resolvePaletteColor(context, it, palette.accent) },
             important = selectedImportant,
             urgent = selectedUrgent,
             tags = tagItems,
@@ -602,6 +678,7 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
             }
         } else {
             taskService.deleteTask(TaskId(id))
+            referenceSnapshot = null
             updateUiState()
             onTaskUpdatedListener?.invoke()
         }
@@ -636,6 +713,7 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
                 } else {
                     try {
                         taskService.updateTask(TaskId(id), title = newTitle)
+                        referenceSnapshot = null
                         updateUiState()
                         onTaskUpdatedListener?.invoke()
                     } catch (e: Exception) {
@@ -806,40 +884,24 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
         val title = currentTitle.trim()
         if (title.isBlank()) return
 
-        val description = currentNotes.trim()
-        val due = selectedDue
-        val containerId = selectedContainerId
-        val subtasksSnapshot = draftSubtasks.toList()
-
         try {
-            launchComponent.db.runInTransaction {
-                val hasLink = selectedLinkedHabitUuid != null
-                val mainTask = taskService.createTask(
+            taskService.createFromDraft(
+                launchComponent.db,
+                launchComponent.taskTagRepository,
+                TaskDraft(
                     title = title,
-                    description = description,
-                    containerId = containerId,
-                    due = due,
+                    description = currentNotes.trim(),
+                    due = selectedDue,
+                    containerId = selectedContainerId,
+                    subtasks = draftSubtasks.toList(),
+                    tagIds = selectedTagIds,
                     important = selectedImportant,
                     urgent = selectedUrgent,
                     linkedHabitUuid = selectedLinkedHabitUuid,
-                    habitTimeAccrualEnabled = if (hasLink) selectedHabitTimeAccrualEnabled else false,
-                    habitLinkEffectiveFrom = if (hasLink) selectedHabitLinkEffectiveFrom else null,
-                )
-                launchComponent.taskTagRepository.setTags(mainTask.id, selectedTagIds)
-                for (sub in subtasksSnapshot) {
-                    if (sub.title.isNotBlank()) {
-                        val createdSub = taskService.createTask(
-                            title = sub.title,
-                            parentTaskId = mainTask.id,
-                            containerId = containerId,
-                        )
-                        if (sub.isCompleted) {
-                            taskService.setCompleted(createdSub.id, true)
-                        }
-                    }
-                }
-                mainTask
-            }
+                    habitTimeAccrualEnabled = selectedHabitTimeAccrualEnabled,
+                    habitLinkEffectiveFrom = selectedHabitLinkEffectiveFrom,
+                ),
+            )
         } catch (e: Exception) {
             android.util.Log.e("TaskDetailBottomSheet", "Task creation failed", e)
             Toast.makeText(requireContext(), getString(R.string.task_detail_create_error), Toast.LENGTH_LONG).show()
@@ -884,16 +946,17 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
         val task = currentTask ?: return
         val rawTitle = currentTitle.trim()
         val titleChanged = rawTitle.isNotBlank() && rawTitle != task.title
-        val newTitle = if (rawTitle.isNotBlank()) rawTitle else task.title
         val newDesc = currentNotes.trim()
+        val descriptionChanged = newDesc != task.description.trim()
+        val containerChanged = selectedContainerId != task.containerId
 
         val importantChanged = selectedImportant != task.important
         val urgentChanged = selectedUrgent != task.urgent
         val linkChanged = selectedLinkedHabitUuid != task.linkedHabitUuid ||
             selectedHabitTimeAccrualEnabled != task.habitTimeAccrualEnabled ||
             selectedHabitLinkEffectiveFrom != task.habitLinkEffectiveFrom
-        val propertiesChanged = titleChanged || newDesc != task.description ||
-            selectedContainerId != task.containerId || selectedDue != task.due || forceDue ||
+        val propertiesChanged = titleChanged || descriptionChanged ||
+            containerChanged || selectedDue != task.due || forceDue ||
             importantChanged || urgentChanged || linkChanged
 
         if (!propertiesChanged && isCompleted == task.isCompleted) {
@@ -902,51 +965,49 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
             return
         }
 
-        var savedTask = task
-        if (propertiesChanged) {
-            val habitUuidChanged = selectedLinkedHabitUuid != task.linkedHabitUuid
-            val accrualChanged = selectedHabitTimeAccrualEnabled != task.habitTimeAccrualEnabled
-            val effectiveFromChanged = selectedHabitLinkEffectiveFrom != task.habitLinkEffectiveFrom
-            val unlinking = habitUuidChanged && selectedLinkedHabitUuid == null
+        val savedTask = try {
+            taskService.runAtomic(launchComponent.db) { tasks ->
+                val updatedTask = if (propertiesChanged) {
+                    val habitUuidChanged = selectedLinkedHabitUuid != task.linkedHabitUuid
+                    val accrualChanged = selectedHabitTimeAccrualEnabled != task.habitTimeAccrualEnabled
+                    val effectiveFromChanged = selectedHabitLinkEffectiveFrom != task.habitLinkEffectiveFrom
+                    val unlinking = habitUuidChanged && selectedLinkedHabitUuid == null
 
-            try {
-                savedTask = taskService.updateTask(
-                    id = task.id,
-                    title = if (titleChanged) newTitle else null,
-                    description = newDesc,
-                    containerId = selectedContainerId,
-                    clearContainer = selectedContainerId == null,
-                    important = if (importantChanged && selectedImportant != null) selectedImportant else null,
-                    urgent = if (urgentChanged && selectedUrgent != null) selectedUrgent else null,
-                    clearImportant = importantChanged && selectedImportant == null,
-                    clearUrgent = urgentChanged && selectedUrgent == null,
-                    due = selectedDue.takeIf { forceDue || it != task.due },
-                    linkedHabitUuid = if (linkChanged && !unlinking) selectedLinkedHabitUuid.takeIf { habitUuidChanged } else null,
-                    clearLinkedHabit = unlinking,
-                    habitTimeAccrualEnabled = if (unlinking) false else selectedHabitTimeAccrualEnabled.takeIf { accrualChanged || habitUuidChanged },
-                    habitLinkEffectiveFrom = if (unlinking) null else selectedHabitLinkEffectiveFrom.takeIf { effectiveFromChanged || habitUuidChanged },
-                    clearHabitLinkEffectiveFrom = unlinking || (effectiveFromChanged && selectedHabitLinkEffectiveFrom == null),
-                )
-            } catch (e: Exception) {
-                android.util.Log.e("TaskDetailBottomSheet", "Failed to update task", e)
-                currentSaveStatus = getString(R.string.task_detail_save_error)
-                updateUiState()
-                return
+                    tasks.updateTask(
+                        id = task.id,
+                        title = rawTitle.takeIf { titleChanged },
+                        description = newDesc.takeIf { descriptionChanged },
+                        containerId = selectedContainerId.takeIf { containerChanged },
+                        clearContainer = containerChanged && selectedContainerId == null,
+                        important = if (importantChanged && selectedImportant != null) selectedImportant else null,
+                        urgent = if (urgentChanged && selectedUrgent != null) selectedUrgent else null,
+                        clearImportant = importantChanged && selectedImportant == null,
+                        clearUrgent = urgentChanged && selectedUrgent == null,
+                        due = selectedDue.takeIf { forceDue || it != task.due },
+                        linkedHabitUuid = if (linkChanged && !unlinking) selectedLinkedHabitUuid.takeIf { habitUuidChanged } else null,
+                        clearLinkedHabit = unlinking,
+                        habitTimeAccrualEnabled = if (unlinking) false else selectedHabitTimeAccrualEnabled.takeIf { accrualChanged || habitUuidChanged },
+                        habitLinkEffectiveFrom = if (unlinking) null else selectedHabitLinkEffectiveFrom.takeIf { effectiveFromChanged || habitUuidChanged },
+                        clearHabitLinkEffectiveFrom = unlinking || (effectiveFromChanged && selectedHabitLinkEffectiveFrom == null),
+                    )
+                } else {
+                    task
+                }
+                if (isCompleted != task.isCompleted) tasks.setCompleted(task.id, isCompleted) else updatedTask
             }
-        }
-
-        if (isCompleted != task.isCompleted) {
-            try {
-                savedTask = taskService.setCompleted(task.id, isCompleted)
-            } catch (e: Exception) {
-                android.util.Log.e("TaskDetailBottomSheet", "Failed to update task completion", e)
-                currentSaveStatus = getString(R.string.task_detail_save_error)
-                updateUiState()
-                return
-            }
+        } catch (e: Exception) {
+            android.util.Log.e("TaskDetailBottomSheet", "Failed to save task", e)
+            currentSaveStatus = getString(R.string.task_detail_save_error)
+            updateUiState()
+            return
         }
 
         currentTask = savedTask
+        if (!titleChanged && rawTitle.isNotBlank() && savedTask.title != task.title) currentTitle = savedTask.title
+        if (!descriptionChanged && savedTask.description != task.description) currentNotes = savedTask.description
+        selectedContainerId = savedTask.containerId
+        selectedDue = savedTask.due
+        isCompleted = savedTask.isCompleted
         selectedLinkedHabitUuid = savedTask.linkedHabitUuid
         selectedHabitTimeAccrualEnabled = savedTask.habitTimeAccrualEnabled
         selectedHabitLinkEffectiveFrom = savedTask.habitLinkEffectiveFrom
@@ -965,13 +1026,23 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putString("detailTitle", currentTitle)
-        outState.putString("detailNotes", currentNotes)
-        selectedLinkedHabitUuid?.let { outState.putString("detailLinkedHabitUuid", it) }
-        outState.putBoolean("detailHabitTimeAccrualEnabled", selectedHabitTimeAccrualEnabled)
-        selectedHabitLinkEffectiveFrom?.let { outState.putLong("detailHabitLinkEffectiveFrom", it) }
         if (isCreateMode) {
+            outState.putString("detailTitle", currentTitle)
+            outState.putString("detailNotes", currentNotes)
             outState.putBundle("draftBundle", buildCurrentDraft().toBundle())
+        } else {
+            currentTask?.let { saved ->
+                if (currentTitle != saved.title) outState.putString("detailTitle", currentTitle)
+                if (currentNotes.trim() != saved.description.trim()) outState.putString("detailNotes", currentNotes)
+                if (selectedLinkedHabitUuid != saved.linkedHabitUuid ||
+                    selectedHabitTimeAccrualEnabled != saved.habitTimeAccrualEnabled ||
+                    selectedHabitLinkEffectiveFrom != saved.habitLinkEffectiveFrom
+                ) {
+                    outState.putString("detailLinkedHabitUuid", selectedLinkedHabitUuid)
+                    outState.putBoolean("detailHabitTimeAccrualEnabled", selectedHabitTimeAccrualEnabled)
+                    outState.putLong("detailHabitLinkEffectiveFrom", selectedHabitLinkEffectiveFrom ?: 0L)
+                }
+            }
         }
         super.onSaveInstanceState(outState)
     }

@@ -10,7 +10,7 @@ class PomodoroRestoreReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
             intent.action != android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
         ) return
-        val component = (context.applicationContext as HabitsApplication).component
+        val component = (context.applicationContext as? HabitsApplication)?.component ?: return
         component.timerSessionManager.rescheduleAlarmFromSystem()
     }
 }

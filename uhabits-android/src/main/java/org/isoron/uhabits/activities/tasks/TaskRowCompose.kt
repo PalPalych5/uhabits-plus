@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,12 +95,29 @@ fun TaskRowCompose(
     onMoveContainer: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val locale = TaskDueDisplayFormatter.selectedLocale(context)
-    val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
-    val timeFormat = SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", locale)
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val locale = remember(context, configuration) { TaskDueDisplayFormatter.selectedLocale(context) }
+    val is24Hour = remember(context, configuration) { android.text.format.DateFormat.is24HourFormat(context) }
+    val stateSelected = context.getString(R.string.task_row_state_selected)
+    val stateCompleted = context.getString(R.string.task_row_state_completed)
 
-    // 1. Build metadata tokens
-    val tokens = mutableListOf<TaskMetaToken>()
+    val (tokens, spokenDescription) = remember(
+        task,
+        isCompleted,
+        isSelected,
+        subtaskCount,
+        containerName,
+        containerColor,
+        tags,
+        today,
+        nowMillis,
+        colors,
+        locale,
+        is24Hour,
+        stateSelected,
+        stateCompleted,
+    ) {
+        val tokens = mutableListOf<TaskMetaToken>()
 
     // Priority token (compact text only if not completed)
     if (!isCompleted) {
@@ -184,6 +202,7 @@ fun TaskRowCompose(
             is TaskDue.Timed -> {
                 val overdue = task.isOverdue(today, nowMillis)
                 val isDueToday = task.isDueToday(today, nowMillis)
+                val timeFormat = SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", locale)
                 val cal = Calendar.getInstance().apply { timeInMillis = due.epochMillis }
                 val timeStr = timeFormat.format(Date(due.epochMillis))
                 val label = when {
@@ -310,8 +329,6 @@ fun TaskRowCompose(
     }
 
     // 3. Accessibility spoken string
-    val stateSelected = context.getString(R.string.task_row_state_selected)
-    val stateCompleted = context.getString(R.string.task_row_state_completed)
     val spokenDescription = buildString {
         append(task.title)
         if (isSelected) { append("; "); append(stateSelected.lowercase(locale)) }
@@ -322,6 +339,8 @@ fun TaskRowCompose(
                 append(token.spokenText)
             }
         }
+    }
+        tokens to spokenDescription
     }
 
     // Selection background

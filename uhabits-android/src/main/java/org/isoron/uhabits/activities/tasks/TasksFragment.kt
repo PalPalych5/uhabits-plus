@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -42,6 +43,7 @@ import org.isoron.uhabits.core.containers.Container
 import org.isoron.uhabits.core.containers.IconRef
 import org.isoron.uhabits.core.models.Habit
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -59,6 +61,7 @@ import org.isoron.uhabits.compose.UHabitComposeColors
 import org.isoron.uhabits.compose.UHabitComposeTheme
 import org.isoron.uhabits.core.containers.ContainerId
 import org.isoron.uhabits.core.containers.facade.HabitOrganizationFacade
+import org.isoron.uhabits.core.focus.FocusSession
 import org.isoron.uhabits.core.userTasks.TaskId
 import org.isoron.uhabits.core.userTasks.UserTask
 import org.isoron.uhabits.core.userTasks.UserTaskRepository
@@ -73,11 +76,6 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 class TasksFragment : Fragment() {
-
-    internal data class TaskUndoEntry(
-        val before: UserTask,
-        val after: UserTask,
-    )
 
     private data class InformationDialog(
         val message: String,
@@ -99,6 +97,7 @@ class TasksFragment : Fragment() {
     private var snapshotRevision = -1L
     private var loadGeneration = 0L
     private var loadJob: Job? = null
+    private val bulkOutcomeListener: (TaskBulkOutcome) -> Unit = { outcome -> handleBulkOutcome(outcome) }
     private var workspaceActive = false
     private val workspaceChanged: () -> Unit = {
         activity?.runOnUiThread { if (workspaceActive && view != null) loadTasks() }
@@ -122,12 +121,11 @@ class TasksFragment : Fragment() {
     private var calendarScale = CalendarScale.MONTH
     private var calendarViewMode = CalendarMode.PLANNING
     private var activeHabits: List<Habit> = emptyList()
-    private var historyFocusSessions: List<org.isoron.uhabits.core.focus.FocusSession> = emptyList()
+    private var calendarFocusSnapshot: TaskCalendarFocusSnapshot? = null
     private var calendarViewController: TaskCalendarViewController? = null
     private var calendarShowHabits: Boolean? = null
     private var quickImportant: Boolean? = null
     private var quickUrgent: Boolean? = null
-    private var renderedCalendarMonth: String? = null
     private var selectedDay = getToday()
     private var calendarMonth = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 1) }
     private var restoredTitle: String? = null
@@ -149,6 +147,7 @@ class TasksFragment : Fragment() {
     private val pendingActionTaskIds = linkedSetOf<TaskId>()
     private val pendingDeleteConfirmationIds = linkedSetOf<TaskId>()
     private var activeSnackbar: Snackbar? = null
+    private var shownUndoId: Long? = null
     private var lastUndoEntries: List<TaskUndoEntry> = emptyList()
 
     private data class WorkspaceScope(
@@ -244,6 +243,7 @@ class TasksFragment : Fragment() {
         if (::component.isInitialized && component !== app.component) {
             workspaceSnapshot = null
             snapshotRevision = -1L
+            calendarFocusSnapshot = null
             selectedTaskIds.clear()
             pendingActionTaskIds.clear()
             pendingDeleteConfirmationIds.clear()
@@ -271,7 +271,13 @@ class TasksFragment : Fragment() {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
                     val currentPalette = composePalette ?: return@setContent
-                    val colors = UHabitComposeColors.fromPalette(currentPalette)
+                    val danger = colorResource(
+                        if (currentPalette.isDark) R.color.color_picker_danger_dark else R.color.color_picker_danger_light,
+                    ).toArgb()
+                    val warning = if (currentPalette.isDark) Color.rgb(255, 183, 77) else Color.rgb(180, 83, 9)
+                    val colors = remember(currentPalette, danger, warning) {
+                        UHabitComposeColors.fromPalette(currentPalette, danger, warning)
+                    }
                     UHabitComposeTheme(colors = colors) {
                         TasksWorkspaceCompose(
                             wide = wide,
@@ -284,7 +290,7 @@ class TasksFragment : Fragment() {
                             listInfo = { WorkspaceListInfo(colors) },
                             list = {
                                 if (showEmptyState) WorkspaceEmptyState(colors)
-                                else WorkspaceList(currentPalette)
+                                else WorkspaceList()
                             },
                             calendar = { calendar.Content() },
                             quickAdd = { WorkspaceQuickAdd(colors) },
@@ -374,11 +380,12 @@ class TasksFragment : Fragment() {
         workspaceActive = true
         component.workspaceReadRevision.addListener(workspaceChanged)
         component.timerSessionManager.addListener(timerListener)
+        component.taskBulkMutationCoordinator.attachUiListener(bulkOutcomeListener)
+        component.taskBulkMutationCoordinator.pendingUndo()?.let(::showUndoSnackbar)
         palette = MainTabsThemeBridge.resolve(requireContext())
         composePalette = palette
         view?.let(::applyWindowTheme)
         calendarViewController?.updatePalette(palette)
-        if (calendarMode && taskListContent != null) calendarViewController?.render()
         if (drawerOpen) (activity as? MainNavigationHost)?.setBottomNavigationVisible(false, false)
         (childFragmentManager.findFragmentByTag("task_detail") as? TaskDetailBottomSheet)?.onTaskUpdatedListener = { if (view != null) loadTasks() }
         loadTasks()
@@ -389,6 +396,7 @@ class TasksFragment : Fragment() {
         workspaceActive = false
         component.workspaceReadRevision.removeListener(workspaceChanged)
         component.timerSessionManager.removeListener(timerListener)
+        component.taskBulkMutationCoordinator.detachUiListener(bulkOutcomeListener)
         loadGeneration++
         loadJob?.cancel()
         loadJob = null
@@ -402,8 +410,10 @@ class TasksFragment : Fragment() {
         quickActionMenu = null
         deleteConfirmation = null
         (activity as? org.isoron.uhabits.activities.main.MainActivity)?.setTaskQuickAddActive(false)
-        activeSnackbar?.dismiss()
+        val snackbar = activeSnackbar
         activeSnackbar = null
+        shownUndoId = null
+        snackbar?.dismiss()
         loadGeneration++
         loadJob?.cancel()
         loadJob = null
@@ -471,6 +481,7 @@ class TasksFragment : Fragment() {
     fun refresh() {
         // Sync can replace/reload data through a separate connection.
         workspaceSnapshot = null
+        calendarFocusSnapshot = null
         loadGeneration++
         loadJob?.cancel()
         loadJob = null
@@ -644,8 +655,15 @@ class TasksFragment : Fragment() {
     private fun WorkspaceTopBar(colors: UHabitComposeColors) {
         val scope = workspaceScope
         val title = currentScreenTitle(scope)
-        val selectedTasks = if (listSelection.isEmpty()) emptyList() else selectedTasksFromSnapshot()
-        val isAllSelectedCompleted = selectedTasks.isNotEmpty() && selectedTasks.all { it.isCompleted }
+        val snapshot = workspaceSnapshot
+        val isAllSelectedCompleted = remember(snapshot, listSelection) {
+            if (listSelection.isEmpty()) false
+            else {
+                val rootsById = snapshot?.roots.orEmpty().associateBy { it.id }
+                val selectedTasks = listSelection.mapNotNull { rootsById[it] }
+                selectedTasks.isNotEmpty() && selectedTasks.all { it.isCompleted }
+            }
+        }
         TasksTopBarCompose(
             title = title,
             selectedCount = listSelection.size,
@@ -706,14 +724,19 @@ class TasksFragment : Fragment() {
         }
 
         val dateStr = if (!scope.matrix && scope.smartView == TaskSmartView.TODAY) {
+            val today = taskListContent?.today ?: getToday()
             val locale = TaskDueDisplayFormatter.selectedLocale(requireContext())
-            val rawDate = SimpleDateFormat("EEE, d MMMM", locale).format(Date(System.currentTimeMillis()))
-            rawDate.replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
+            remember(today, locale) {
+                val rawDate = SimpleDateFormat("EEE, d MMMM", locale).format(Date(System.currentTimeMillis()))
+                rawDate.replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
+            }
         } else null
 
-        val tagLabel = if (scope.tags.isNotEmpty()) {
-            scope.tags.joinToString(", ") { "#$it" }
-        } else null
+        val tagLabel = remember(scope.tags) {
+            if (scope.tags.isNotEmpty()) {
+                scope.tags.joinToString(", ") { "#$it" }
+            } else null
+        }
 
         TasksListInfoCompose(
             subtitle = subtitleText,
@@ -766,7 +789,8 @@ class TasksFragment : Fragment() {
         activeSnackbar?.dismiss()
         pendingActionTaskIds.clear()
         pendingActionTaskIds.addAll(ids)
-        val distinctDues = ids.mapNotNull { taskRepo.getById(it)?.due }.distinct()
+        val snapshotById = workspaceSnapshot?.roots?.associateBy { it.id }.orEmpty()
+        val distinctDues = ids.mapNotNull { (snapshotById[it] ?: taskRepo.getById(it))?.due }.distinct()
         val initialDue = if (distinctDues.size == 1) distinctDues.single() else TaskDue.None
         TaskDuePickerBottomSheet.newInstance(REQUEST_KEY_ACTION_DUE, initialDue)
             .show(childFragmentManager, REQUEST_KEY_ACTION_DUE)
@@ -778,7 +802,8 @@ class TasksFragment : Fragment() {
         activeSnackbar?.dismiss()
         pendingActionTaskIds.clear()
         pendingActionTaskIds.addAll(ids)
-        val distinctContainers = ids.mapNotNull { taskRepo.getById(it) }.map { it.containerId }.distinct()
+        val snapshotById = workspaceSnapshot?.roots?.associateBy { it.id }.orEmpty()
+        val distinctContainers = ids.mapNotNull { snapshotById[it] ?: taskRepo.getById(it) }.map { it.containerId }.distinct()
         val initialContainer = if (distinctContainers.size == 1) distinctContainers.single() else null
         TaskContainerPickerBottomSheet.newInstance(
             initialContainer,
@@ -787,99 +812,135 @@ class TasksFragment : Fragment() {
         ).show(childFragmentManager, REQUEST_KEY_ACTION_CONTAINER)
     }
 
+    private fun handleBulkOutcome(outcome: TaskBulkOutcome) {
+        if (!isAdded || view == null || component !== HabitsApplication.component ||
+            outcome.datasetId != component.session.datasetId
+        ) {
+            return
+        }
+        when (outcome) {
+            is TaskBulkOutcome.Committed -> {
+                if (outcome.dismissSnackbar) activeSnackbar?.dismiss()
+                if (outcome.clearLastUndo) lastUndoEntries = emptyList()
+                if (outcome.clearSelection) clearSelection()
+                loadTasks()
+                if (outcome.undoMessage != null && outcome.undoEntries.isNotEmpty()) showUndoSnackbar(outcome)
+            }
+            is TaskBulkOutcome.Failed -> {
+                Toast.makeText(requireContext(), getString(outcome.errorMessageRes), Toast.LENGTH_LONG).show()
+                loadTasks()
+            }
+            is TaskBulkOutcome.CancelledBeforeCommit -> Unit
+        }
+        component.taskBulkMutationCoordinator.acknowledgeOutcome(outcome.id)
+    }
+
     private fun applyDueToTasks(ids: List<TaskId>, targetDue: TaskDue) {
         val uniqueIds = ids.distinct()
         if (uniqueIds.isEmpty()) return
-        val entries = try {
-            component.db.runInTransaction {
-                val changed = mutableListOf<TaskUndoEntry>()
-                for (id in uniqueIds) {
-                    val before = taskRepo.getById(id) ?: continue
-                    if (before.due == targetDue && !before.hasPendingLegacyPlan) continue
-                    val after = taskService.updateTask(id = id, due = targetDue)
-                    changed.add(TaskUndoEntry(before = before, after = after))
-                }
-                changed
+        val appContext = requireContext().applicationContext
+        val repo = taskRepo
+        val service = taskService
+        component.taskBulkMutationCoordinator.launchMutation(
+            logMessage = "Failed to update task due",
+            errorMessageRes = R.string.task_action_due_update_failed,
+        ) {
+            val changed = mutableListOf<TaskUndoEntry>()
+            for (id in uniqueIds) {
+                val before = repo.getById(id) ?: continue
+                if (before.due == targetDue && !before.hasPendingLegacyPlan) continue
+                val after = service.updateTask(id = id, due = targetDue)
+                changed.add(TaskUndoEntry(before = before, after = after))
             }
-        } catch (e: Exception) {
-            android.util.Log.e("TasksFragment", "Failed to update task due", e)
-            Toast.makeText(requireContext(), getString(R.string.task_action_due_update_failed), Toast.LENGTH_LONG).show()
-            loadTasks()
-            return
-        }
-        clearSelection()
-        loadTasks()
-        if (entries.isNotEmpty()) {
-            val msg = if (entries.size == 1) getString(R.string.task_action_due_updated_single) else getString(R.string.task_action_due_updated_multi, entries.size)
-            showUndoSnackbar(msg, entries)
+            val msg = when {
+                changed.isEmpty() -> null
+                changed.size == 1 -> appContext.getString(R.string.task_action_due_updated_single)
+                else -> appContext.getString(R.string.task_action_due_updated_multi, changed.size)
+            }
+            TaskBulkOutcome.Committed(
+                id = 0L,
+                datasetId = "",
+                clearSelection = true,
+                dismissSnackbar = false,
+                clearLastUndo = false,
+                undoMessage = msg,
+                undoEntries = changed,
+            )
         }
     }
 
     private fun applyContainerToTasks(ids: List<TaskId>, targetContainer: ContainerId?) {
         val uniqueIds = ids.distinct()
         if (uniqueIds.isEmpty()) return
-        val entries = try {
-            component.db.runInTransaction {
-                val changed = mutableListOf<TaskUndoEntry>()
-                for (id in uniqueIds) {
-                    val before = taskRepo.getById(id) ?: continue
-                    if (before.containerId == targetContainer) continue
-                    val after = taskService.updateTask(
-                        id = id,
-                        containerId = targetContainer,
-                        clearContainer = targetContainer == null,
-                    )
-                    changed.add(TaskUndoEntry(before = before, after = after))
-                }
-                changed
+        val appContext = requireContext().applicationContext
+        val repo = taskRepo
+        val service = taskService
+        component.taskBulkMutationCoordinator.launchMutation(
+            logMessage = "Failed to move task container",
+            errorMessageRes = R.string.task_action_move_failed,
+        ) {
+            val changed = mutableListOf<TaskUndoEntry>()
+            for (id in uniqueIds) {
+                val before = repo.getById(id) ?: continue
+                if (before.containerId == targetContainer) continue
+                val after = service.updateTask(
+                    id = id,
+                    containerId = targetContainer,
+                    clearContainer = targetContainer == null,
+                )
+                changed.add(TaskUndoEntry(before = before, after = after))
             }
-        } catch (e: Exception) {
-            android.util.Log.e("TasksFragment", "Failed to move task container", e)
-            Toast.makeText(requireContext(), getString(R.string.task_action_move_failed), Toast.LENGTH_LONG).show()
-            loadTasks()
-            return
-        }
-        clearSelection()
-        loadTasks()
-        if (entries.isNotEmpty()) {
-            val msg = if (entries.size == 1) getString(R.string.task_action_moved_single) else getString(R.string.task_action_moved_multi, entries.size)
-            showUndoSnackbar(msg, entries)
+            val msg = when {
+                changed.isEmpty() -> null
+                changed.size == 1 -> appContext.getString(R.string.task_action_moved_single)
+                else -> appContext.getString(R.string.task_action_moved_multi, changed.size)
+            }
+            TaskBulkOutcome.Committed(
+                id = 0L,
+                datasetId = "",
+                clearSelection = true,
+                dismissSnackbar = false,
+                clearLastUndo = false,
+                undoMessage = msg,
+                undoEntries = changed,
+            )
         }
     }
 
     private fun executeCompleteAction(ids: List<TaskId>) {
         val uniqueIds = ids.distinct()
         if (uniqueIds.isEmpty()) return
-        val result = try {
-            component.db.runInTransaction {
-                val existing = uniqueIds.mapNotNull { taskRepo.getById(it) }
-                if (existing.isEmpty()) return@runInTransaction false to emptyList<TaskUndoEntry>()
-                val targetCompleted = existing.any { !it.isCompleted }
-                val changed = mutableListOf<TaskUndoEntry>()
-                for (before in existing) {
-                    if (before.isCompleted == targetCompleted) continue
-                    val after = taskService.setCompleted(before.id, targetCompleted)
-                    changed.add(TaskUndoEntry(before = before, after = after))
-                }
-                targetCompleted to changed
+        val appContext = requireContext().applicationContext
+        val repo = taskRepo
+        val service = taskService
+        component.taskBulkMutationCoordinator.launchMutation(
+            logMessage = "Failed to update completion state",
+            errorMessageRes = R.string.task_action_status_failed,
+        ) {
+            val existing = uniqueIds.mapNotNull { repo.getById(it) }
+            val targetCompleted = existing.any { !it.isCompleted }
+            val changed = mutableListOf<TaskUndoEntry>()
+            for (before in existing) {
+                if (before.isCompleted == targetCompleted) continue
+                val after = service.setCompleted(before.id, targetCompleted)
+                changed.add(TaskUndoEntry(before = before, after = after))
             }
-        } catch (e: Exception) {
-            android.util.Log.e("TasksFragment", "Failed to update completion state", e)
-            Toast.makeText(requireContext(), getString(R.string.task_action_status_failed), Toast.LENGTH_LONG).show()
-            loadTasks()
-            return
-        }
-        val (targetCompleted, entries) = result
-        clearSelection()
-        loadTasks()
-        if (entries.isNotEmpty()) {
             val msg = when {
-                entries.size == 1 && targetCompleted -> getString(R.string.task_action_completed_single)
-                entries.size == 1 && !targetCompleted -> getString(R.string.task_action_reopened_single)
-                targetCompleted -> getString(R.string.task_action_completed_multi, entries.size)
-                else -> getString(R.string.task_action_reopened_multi, entries.size)
+                changed.isEmpty() -> null
+                changed.size == 1 && targetCompleted -> appContext.getString(R.string.task_action_completed_single)
+                changed.size == 1 && !targetCompleted -> appContext.getString(R.string.task_action_reopened_single)
+                targetCompleted -> appContext.getString(R.string.task_action_completed_multi, changed.size)
+                else -> appContext.getString(R.string.task_action_reopened_multi, changed.size)
             }
-            showUndoSnackbar(msg, entries)
+            TaskBulkOutcome.Committed(
+                id = 0L,
+                datasetId = "",
+                clearSelection = true,
+                dismissSnackbar = false,
+                clearLastUndo = false,
+                undoMessage = msg,
+                undoEntries = changed,
+            )
         }
     }
 
@@ -906,29 +967,32 @@ class TasksFragment : Fragment() {
     private fun executeDeleteTasks(ids: List<TaskId>) {
         val uniqueIds = ids.distinct()
         if (uniqueIds.isEmpty()) return
-        try {
-            component.db.runInTransaction {
-                for (id in uniqueIds) {
-                    if (taskRepo.getById(id) != null) {
-                        taskService.deleteTask(id, cascadeSubtasks = true)
-                    }
+        val repo = taskRepo
+        val service = taskService
+        component.taskBulkMutationCoordinator.launchMutation(
+            logMessage = "Failed to delete tasks",
+            errorMessageRes = R.string.task_action_delete_failed,
+        ) {
+            for (id in uniqueIds) {
+                if (repo.getById(id) != null) {
+                    service.deleteTask(id, cascadeSubtasks = true)
                 }
             }
-        } catch (e: Exception) {
-            android.util.Log.e("TasksFragment", "Failed to delete tasks", e)
-            Toast.makeText(requireContext(), getString(R.string.task_action_delete_failed), Toast.LENGTH_LONG).show()
-            loadTasks()
-            return
+            TaskBulkOutcome.Committed(
+                id = 0L,
+                datasetId = "",
+                clearSelection = true,
+                dismissSnackbar = true,
+                clearLastUndo = true,
+            )
         }
-        activeSnackbar?.dismiss()
-        lastUndoEntries = emptyList()
-        clearSelection()
-        loadTasks()
     }
 
-    private fun showUndoSnackbar(message: String, entries: List<TaskUndoEntry>) {
-        if (entries.isEmpty() || !isAdded || view == null) return
-        lastUndoEntries = entries
+    private fun showUndoSnackbar(outcome: TaskBulkOutcome.Committed) {
+        val message = outcome.undoMessage ?: return
+        if (outcome.undoEntries.isEmpty() || !isAdded || view == null || shownUndoId == outcome.id) return
+        val coordinator = component.taskBulkMutationCoordinator
+        lastUndoEntries = outcome.undoEntries
         activeSnackbar?.dismiss()
         val snackbar = Snackbar.make(requireView(), message, Snackbar.LENGTH_LONG)
         quickAddAnchor?.takeIf { it.isAttachedToWindow }?.let { snackbar.anchorView = it }
@@ -937,25 +1001,57 @@ class TasksFragment : Fragment() {
         snackbar.setTextColor(Color.WHITE)
         snackbar.setActionTextColor(if (palette.isDark) palette.accent else Color.parseColor("#7CC4FA"))
         snackbar.setAction(getString(R.string.task_action_undo)) {
-            performUndo(entries)
+            performUndoAsync(outcome.undoEntries)
         }
+        snackbar.addCallback(object : Snackbar.Callback() {
+            override fun onDismissed(transientBottomBar: Snackbar, event: Int) {
+                if (activeSnackbar === snackbar) activeSnackbar = null
+                if (shownUndoId == outcome.id) {
+                    shownUndoId = null
+                    coordinator.discardUndo(outcome.id)
+                }
+            }
+        })
         activeSnackbar = snackbar
+        shownUndoId = outcome.id
         snackbar.show()
+    }
+
+    private fun restoreUndoEntries(entries: List<TaskUndoEntry>, service: UserTaskService): Int {
+        var count = 0
+        for (entry in entries) {
+            val restored = service.restoreTaskSnapshot(
+                expectedCurrent = entry.after,
+                previousState = entry.before,
+            )
+            if (restored != null) count++
+        }
+        return count
+    }
+
+    private fun performUndoAsync(entries: List<TaskUndoEntry>) {
+        if (entries.isEmpty()) return
+        val service = taskService
+        component.taskBulkMutationCoordinator.launchMutation(
+            logMessage = "Failed to undo task operation",
+            errorMessageRes = R.string.task_action_undo_failed,
+        ) {
+            restoreUndoEntries(entries, service)
+            TaskBulkOutcome.Committed(
+                id = 0L,
+                datasetId = "",
+                clearSelection = false,
+                dismissSnackbar = true,
+                clearLastUndo = true,
+            )
+        }
     }
 
     internal fun performUndo(entries: List<TaskUndoEntry> = lastUndoEntries): Int {
         if (entries.isEmpty()) return 0
         val restoredCount = try {
             component.db.runInTransaction {
-                var count = 0
-                for (entry in entries) {
-                    val restored = taskService.restoreTaskSnapshot(
-                        expectedCurrent = entry.after,
-                        previousState = entry.before,
-                    )
-                    if (restored != null) count++
-                }
-                count
+                restoreUndoEntries(entries, taskService)
             }
         } catch (e: Exception) {
             android.util.Log.e("TasksFragment", "Failed to undo task operation", e)
@@ -969,19 +1065,9 @@ class TasksFragment : Fragment() {
     }
 
     @Composable
-    private fun WorkspaceList(currentPalette: SettingsThemePalette) {
+    private fun WorkspaceList() {
         val content = taskListContent ?: return
-        val danger = colorResource(
-            if (currentPalette.isDark) R.color.color_picker_danger_dark else R.color.color_picker_danger_light,
-        )
-        val warning = if (currentPalette.isDark) Color.rgb(255, 183, 77) else Color.rgb(180, 83, 9)
-        val colors = UHabitComposeColors.fromPalette(
-            currentPalette,
-            danger.toArgb(),
-            warning,
-        )
-        UHabitComposeTheme(colors) {
-            TasksListCompose(
+        TasksListCompose(
                 content = content,
                 state = taskListState,
                 selectedIds = listSelection,
@@ -1011,7 +1097,6 @@ class TasksFragment : Fragment() {
                 onMoveContainer = { openActionContainerPicker(listOf(it.id)) },
                 onSwipe = ::onTaskSwiped,
             )
-        }
     }
 
     private fun onTaskSwiped(task: UserTask, action: TaskSwipeAction) {
@@ -1091,6 +1176,7 @@ class TasksFragment : Fragment() {
     }
 
     private fun submitQuickAdd() {
+        if (component !== HabitsApplication.component) return
         val title = quickTitle.trim()
         if (title.isBlank()) return
 
@@ -1103,32 +1189,20 @@ class TasksFragment : Fragment() {
         val urgent = quickUrgent
 
         val created = try {
-            component.db.runInTransaction {
-                val mainTask = taskService.createTask(
+            taskService.createFromDraft(
+                component.db,
+                component.taskTagRepository,
+                TaskDraft(
                     title = title,
                     description = notes,
                     containerId = cid,
                     due = due,
                     important = important,
                     urgent = urgent,
-                )
-                if (tagsToAssign.isNotEmpty()) {
-                    component.taskTagRepository.setTags(mainTask.id, tagsToAssign)
-                }
-                for (sub in subs) {
-                    if (sub.title.isNotBlank()) {
-                        val createdSub = taskService.createTask(
-                            title = sub.title,
-                            parentTaskId = mainTask.id,
-                            containerId = cid,
-                        )
-                        if (sub.isCompleted) {
-                            taskService.setCompleted(createdSub.id, true)
-                        }
-                    }
-                }
-                mainTask
-            }
+                    tagIds = tagsToAssign,
+                    subtasks = subs,
+                ),
+            )
         } catch (e: Exception) {
             android.util.Log.e("TasksFragment", "Task creation failed", e)
             Toast.makeText(requireContext(), getString(R.string.task_detail_create_error), Toast.LENGTH_LONG).show()
@@ -1145,7 +1219,9 @@ class TasksFragment : Fragment() {
         collapseComposer()
 
         // Reveal the new task even when it no longer matches the current view/filter.
-        if (!activeSmartView.matches(created, getToday(), System.currentTimeMillis())) {
+        val today = getToday()
+        val nowMillis = System.currentTimeMillis()
+        if (!activeSmartView.matches(created, today, nowMillis)) {
             activeSmartView = TaskSmartView.ALL
         }
         if (cid != selectedContainerFilter) {
@@ -1215,17 +1291,30 @@ class TasksFragment : Fragment() {
     @Composable
     private fun WorkspaceQuickAdd(colors: UHabitComposeColors) {
         val context = requireContext()
-        val containerItem = workspaceSnapshot?.availableContainers.orEmpty().find { it.key == quickContainer?.value }
-        val availableTags = workspaceSnapshot?.availableTags.orEmpty()
-        val selectedTagNames = availableTags.filter { it.id in quickTagIds }.map { it.name }
-        val tagLabel = if (selectedTagNames.isNotEmpty()) {
-            val firstTag = "#${selectedTagNames.first()}"
-            if (selectedTagNames.size > 1) "$firstTag +${selectedTagNames.size - 1}" else firstTag
-        } else ""
-        val dueFormatted = TaskDueDisplayFormatter.format(
-            quickTaskDue,
-            TaskDueDisplayFormatter.selectedLocale(context)
-        )
+        val snapshot = workspaceSnapshot
+        val containerItem = remember(snapshot, quickContainer) {
+            snapshot?.availableContainers.orEmpty().find { it.key == quickContainer?.value }
+        }
+        val containerColor = remember(containerItem?.color, colors.isDark, colors.isPureBlack, colors.accent) {
+            containerItem?.color?.let {
+                TaskThemeUtils.resolvePaletteColor(it, colors.isDark, colors.isPureBlack, colors.accent)
+            }
+        }
+        val tagLabel = remember(snapshot, quickTagIds) {
+            val availableTags = snapshot?.availableTags.orEmpty()
+            val selectedTagNames = availableTags.filter { it.id in quickTagIds }.map { it.name }
+            if (selectedTagNames.isNotEmpty()) {
+                val firstTag = "#${selectedTagNames.first()}"
+                if (selectedTagNames.size > 1) "$firstTag +${selectedTagNames.size - 1}" else firstTag
+            } else ""
+        }
+        val quickLocale = TaskDueDisplayFormatter.selectedLocale(context)
+        val dueFormatted = remember(quickTaskDue, quickLocale) {
+            TaskDueDisplayFormatter.format(
+                quickTaskDue,
+                quickLocale
+            )
+        }
 
         QuickAddCompose(
             colors = colors,
@@ -1240,7 +1329,7 @@ class TasksFragment : Fragment() {
             dueFormatted = dueFormatted,
             container = quickContainer,
             containerName = containerItem?.name,
-            containerColor = containerItem?.color?.let { TaskThemeUtils.resolvePaletteColor(context, it, colors.accent) },
+            containerColor = containerColor,
             tags = quickTagIds,
             tagLabel = tagLabel,
             onOpenDuePicker = { openDuePicker() },
@@ -1249,57 +1338,58 @@ class TasksFragment : Fragment() {
         )
     }
 
+    private fun calendarFocusRequest(target: HabitsApplicationComponent) = TaskCalendarFocusRequest(
+        datasetRevision = target.workspaceReadRevision,
+        range = FocusHistoryProjector.calculateQueryRange(calendarScale, selectedDay, calendarMonth),
+    )
+
     fun loadTasks() {
         if (!isAdded || view == null || !workspaceActive || component !== HabitsApplication.component) return
-        val revision = component.workspaceReadRevision.value
-        val cached = workspaceSnapshot
-        if (cached != null && snapshotRevision == revision) {
-            renderTasks(cached)
+        val target = component
+        val request = calendarFocusRequest(target)
+        val cachedWorkspace = workspaceSnapshot?.takeIf { snapshotRevision == request.revision }
+        val cachedSessions = calendarFocusSnapshot?.sessionsFor(request)
+        if (cachedWorkspace != null && cachedSessions != null) {
+            renderTasks(cachedWorkspace, cachedSessions)
             return
         }
+        if (calendarMode) calendarViewController?.clearFocusSessions()
         if (loadJob?.isActive == true) return
         val generation = ++loadGeneration
+        val tasks = taskRepo
+        val queries = orgFacade.containerQueries
+        val cachedHabits = activeHabits
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                var stable: Pair<Long, Triple<TasksWorkspaceSnapshot, List<Habit>, List<org.isoron.uhabits.core.focus.FocusSession>>>? = null
-                repeat(3) {
-                    if (stable == null) {
-                        val before = component.workspaceReadRevision.value
-                        val snapshot = TasksWorkspaceSnapshot.load(
-                            taskRepo,
-                            orgFacade.containerQueries,
-                            component.taskTagRepository,
-                        )
-                        val habitsList = component.habitList.getFiltered(
-                            org.isoron.uhabits.core.models.HabitMatcher(isArchivedAllowed = false)
-                        ).toList()
-                        val (qStart, qEnd) = FocusHistoryProjector.calculateQueryRange(calendarScale, selectedDay, calendarMonth)
-                        val sessions = component.focusSessionRepository?.getByTimeRange(qStart, qEnd).orEmpty()
-                        if (before == component.workspaceReadRevision.value) {
-                            stable = before to Triple(snapshot, habitsList, sessions)
-                        }
-                    }
-                }
-                stable
+            val (snapshot, habits, focus) = withContext(Dispatchers.IO) {
+                val snapshot = cachedWorkspace ?: TasksWorkspaceSnapshot.load(tasks, queries, target.taskTagRepository)
+                val habits = if (cachedWorkspace != null) cachedHabits else target.habitList.getFiltered(
+                    org.isoron.uhabits.core.models.HabitMatcher(isArchivedAllowed = false)
+                ).toList()
+                val (start, end) = request.range
+                val sessions = cachedSessions ?: target.focusSessionRepository?.getByTimeRange(start, end).orEmpty()
+                Triple(snapshot, habits, TaskCalendarFocusSnapshot(request, sessions))
             }
-            if (!workspaceActive || generation != loadGeneration || view == null ||
-                component !== HabitsApplication.component) return@launch
-            if (loaded == null || loaded.first != component.workspaceReadRevision.value) {
-                delay(50)
+            if (!workspaceActive || generation != loadGeneration || view == null || component !== target ||
+                target !== HabitsApplication.component) return@launch
+            val currentRequest = calendarFocusRequest(target)
+            val sessions = focus.sessionsFor(currentRequest)
+            if (sessions == null) {
+                if (request.revision != currentRequest.revision) delay(50)
                 loadJob = null
                 loadTasks()
                 return@launch
             }
-            snapshotRevision = loaded.first
-            workspaceSnapshot = loaded.second.first
-            activeHabits = loaded.second.second
-            renderTasks(loaded.second.first, loaded.second.third)
+            snapshotRevision = request.revision
+            workspaceSnapshot = snapshot
+            activeHabits = habits
+            calendarFocusSnapshot = focus
+            renderTasks(snapshot, sessions)
         }
     }
 
     private fun renderTasks(
         snapshot: TasksWorkspaceSnapshot,
-        rawSessions: List<org.isoron.uhabits.core.focus.FocusSession> = historyFocusSessions
+        rawSessions: List<FocusSession> = calendarFocusSnapshot?.sessionsFor(calendarFocusRequest(component)).orEmpty()
     ) {
         // A restored context may have been archived/deleted while this workspace was hidden.
         // availableContainers excludes deleted and effectively archived branches.
@@ -1344,7 +1434,7 @@ class TasksFragment : Fragment() {
         syncWorkspaceScope()
         navigationHiddenSections = hiddenSections()
         val scopeContainerIds = if (selectedContainerFilter != null) snapshot.scope(selectedContainerFilter!!) else emptySet()
-        historyFocusSessions = FocusHistoryProjector.filterByContainer(
+        val historyFocusSessions = FocusHistoryProjector.filterByContainer(
             sessions = rawSessions,
             targetContainer = selectedContainerFilter,
             currentSubtreeIds = scopeContainerIds,
@@ -1467,62 +1557,89 @@ class TasksFragment : Fragment() {
     private fun WorkspaceNavigation(colors: UHabitComposeColors) {
         val snapshot = workspaceSnapshot ?: return
         val scope = workspaceScope
-        val context = requireContext()
-        val taskVisibility = taskVisibility(snapshot, navigationHiddenSections)
-        val containerNavItems = mutableListOf<ContainerNavItem>()
+        val hidden = navigationHiddenSections
+        val rootFilter = localTreeRoot
+        val collapsed = collapsedContainers
+        val expanded = smartViewsExpanded
 
-        fun addContainer(item: org.isoron.uhabits.core.containers.Container, depth: Int) {
-            if (!taskVisibility.isVisible(item.id.value)) return
-            val children = snapshot.children[item.id].orEmpty().filter { taskVisibility.isVisible(it.id.value) }
-            val count = snapshot.pendingCounts[item.id] ?: 0
-            val iconRef = org.isoron.uhabits.core.containers.IconRef.fromString(item.icon)
-            val itemColor = item.color?.let { TaskThemeUtils.resolvePaletteColor(context, it, colors.accent) }
-            val isSelected = (scope.container == item.id)
-            val isCollapsed = (depth >= 2 || item.id.value in collapsedContainers)
+        val containerNavItems = remember(
+            snapshot,
+            scope.container,
+            hidden,
+            rootFilter,
+            collapsed,
+            colors.isDark,
+            colors.isPureBlack,
+            colors.accent,
+        ) {
+            val taskVisibility = taskVisibility(snapshot, hidden)
+            val items = mutableListOf<ContainerNavItem>()
 
-            containerNavItems.add(
-                ContainerNavItem(
-                    id = item.id,
-                    name = item.name,
-                    depth = depth,
-                    hasChildren = children.isNotEmpty(),
-                    isCollapsed = isCollapsed,
-                    count = count,
-                    iconRef = iconRef,
-                    color = itemColor,
-                    isSelected = isSelected
+            fun addContainer(item: org.isoron.uhabits.core.containers.Container, depth: Int) {
+                if (!taskVisibility.isVisible(item.id.value)) return
+                val children = snapshot.children[item.id].orEmpty().filter { taskVisibility.isVisible(it.id.value) }
+                val count = snapshot.pendingCounts[item.id] ?: 0
+                val iconRef = org.isoron.uhabits.core.containers.IconRef.fromString(item.icon)
+                val itemColor = item.color?.let {
+                    TaskThemeUtils.resolvePaletteColor(it, colors.isDark, colors.isPureBlack, colors.accent)
+                }
+                val isSelected = (scope.container == item.id)
+                val isCollapsed = (depth >= 2 || item.id.value in collapsed)
+
+                items.add(
+                    ContainerNavItem(
+                        id = item.id,
+                        name = item.name,
+                        depth = depth,
+                        hasChildren = children.isNotEmpty(),
+                        isCollapsed = isCollapsed,
+                        count = count,
+                        iconRef = iconRef,
+                        color = itemColor,
+                        isSelected = isSelected
+                    )
                 )
-            )
 
-            if (depth < 2 && item.id.value !in collapsedContainers) {
-                children.forEach { addContainer(it, depth + 1) }
+                if (depth < 2 && item.id.value !in collapsed) {
+                    children.forEach { addContainer(it, depth + 1) }
+                }
             }
+
+            val local = rootFilter?.let { snapshot.containers[it] }
+            if (local != null) {
+                addContainer(local, 0)
+            } else {
+                snapshot.children[null].orEmpty().forEach { addContainer(it, 0) }
+            }
+            items
         }
 
-        val local = localTreeRoot?.let { snapshot.containers[it] }
-        if (local != null) {
-            addContainer(local, 0)
-        } else {
-            snapshot.children[null].orEmpty().forEach { addContainer(it, 0) }
-        }
-
-        val primaryViews = listOf(TaskSmartView.TODAY, TaskSmartView.INBOX)
-        val visibleSmartViews = if (smartViewsExpanded) {
-            TaskSmartView.entries
-        } else {
-            if (scope.smartView !in primaryViews && scope.container == null) {
+        val visibleSmartViews = remember(expanded, scope.smartView, scope.container) {
+            val primaryViews = listOf(TaskSmartView.TODAY, TaskSmartView.INBOX)
+            if (expanded) {
+                TaskSmartView.entries
+            } else if (scope.smartView !in primaryViews && scope.container == null) {
                 primaryViews + scope.smartView
             } else {
                 primaryViews
             }
         }
 
-        val smartCountsMap = TaskSmartView.entries.associateWith { smart ->
-            snapshot.roots.count { smart.matches(it, getToday(), System.currentTimeMillis()) }
+        val contentToday = taskListContent?.today
+        val contentNowMillis = taskListContent?.nowMillis
+        val smartCountsMap = remember(snapshot, contentToday, contentNowMillis) {
+            val today = contentToday ?: getToday()
+            val nowMillis = contentNowMillis ?: System.currentTimeMillis()
+            TaskSmartView.entries.associateWith { smart ->
+                snapshot.roots.count { smart.matches(it, today, nowMillis) }
+            }
         }
 
-        val localParentName = localTreeRoot?.let { id ->
-            snapshot.containers[id]?.parentId?.let { snapshot.containers[it]?.name } ?: getString(R.string.containers_root_all)
+        val rootLabel = getString(R.string.containers_root_all)
+        val localParentName = remember(snapshot, rootFilter, rootLabel) {
+            rootFilter?.let { id ->
+                snapshot.containers[id]?.parentId?.let { snapshot.containers[it]?.name } ?: rootLabel
+            }
         }
 
         TasksNavigationCompose(
@@ -1609,6 +1726,7 @@ class TasksFragment : Fragment() {
         },
         onDateChanged = { newDate ->
             selectedDay = newDate
+            calendarMonth.set(newDate.year, newDate.month - 1, 1)
             loadTasks()
         },
         onScaleChanged = { newScale ->
@@ -1626,8 +1744,8 @@ class TasksFragment : Fragment() {
 
     private fun renderCalendar(
         tasks: List<UserTask>,
-        habits: List<Habit> = activeHabits,
-        sessions: List<org.isoron.uhabits.core.focus.FocusSession> = historyFocusSessions
+        habits: List<Habit>,
+        sessions: List<FocusSession>,
     ) {
         if (!calendarMode) return
         val controller = calendarViewController ?: return
@@ -1635,7 +1753,7 @@ class TasksFragment : Fragment() {
         controller.selectedDay = selectedDay
         controller.scale = calendarScale
         controller.mode = calendarViewMode
-        controller.calendarMonth = calendarMonth
+        controller.calendarMonth = calendarMonth.clone() as Calendar
         controller.updatePalette(palette)
         controller.updateData(
             newTasks = tasks,
@@ -1691,14 +1809,12 @@ class TasksFragment : Fragment() {
             initialParentName = parentId?.let { workspaceSnapshot?.containers?.get(it)?.name }
             containerQueries = orgFacade.containerQueries
             onSaveWithIcon = { name, parent, color, icon ->
-                System.err.println("DEBUG_SECTIONS: onSaveWithIcon invoked with name='$name', parent=$parent, color=$color, icon=$icon")
                 val res = orgFacade.createContainer(
                     name = name,
                     parentId = parent,
                     color = color,
                     icon = org.isoron.uhabits.core.containers.IconRef.toStorageString(icon)
                 )
-                System.err.println("DEBUG_SECTIONS: createContainer returned res=$res")
                 if (res.isSuccess) {
                     if (parent != null) {
                         collapsedContainers -= parent.value
@@ -1780,8 +1896,12 @@ class TasksFragment : Fragment() {
             snapshot.containers.values.associate { it.id.value to it.parentId?.value }, hidden
         )
 
-    private fun saveHiddenSections(hidden: Set<String>): Boolean =
-        visibilityPrefs().edit().putStringSet("hidden", hidden.toSet()).commit()
+    private fun saveHiddenSections(hidden: Set<String>): Boolean {
+        val normalized = hidden.toSet()
+        return visibilityPrefs().edit().putStringSet("hidden", normalized).commit().also { committed ->
+            if (committed) navigationHiddenSections = normalized
+        }
+    }
 
     private fun applyVisibilitySelection(snapshot: TasksWorkspaceSnapshot) {
         val visibility = taskVisibility(snapshot)
@@ -1794,6 +1914,7 @@ class TasksFragment : Fragment() {
         if (quickContainer?.let { !visibility.isVisible(it.value) } == true) {
             quickContainer = visibility.nearestVisibleAncestor(quickContainer!!.value)?.let(::ContainerId)
         }
+        syncWorkspaceScope()
     }
 
     private fun showHideSectionDialog(container: Container) {

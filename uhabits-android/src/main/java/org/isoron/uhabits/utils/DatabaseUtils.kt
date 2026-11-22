@@ -112,10 +112,14 @@ object DatabaseUtils {
     fun initializeDatabase(context: Context?, filename: String? = null) {
         HabitsStartupTrace.mark("database.configure.begin")
         val resolvedName = filename ?: defaultDatabaseFilename
+        val appContext = requireNotNull(context)
+        reconcileInterruptedRestore(appContext, resolvedName)
+        configureDatabaseOpener(appContext, resolvedName)
+        HabitsStartupTrace.mark("database.configure.end")
+    }
+
+    private fun configureDatabaseOpener(context: Context, resolvedName: String) {
         currentDatabaseFilename = resolvedName
-        if (context != null) {
-            reconcileInterruptedRestore(context, resolvedName)
-        }
         val targetVersion = if (ProductionCutoverGate.isCutoverAuthorized(resolvedName)) {
             DATABASE_VERSION
         } else {
@@ -123,12 +127,11 @@ object DatabaseUtils {
         }
         val isWalRequested = enableWalForNext && (targetVersion >= 30 || ProductionCutoverGate.isCutoverAuthorized(resolvedName))
         opener = HabitsDatabaseOpener(
-            context!!,
+            context,
             resolvedName,
             targetVersion,
             isWalRequested = isWalRequested
         )
-        HabitsStartupTrace.mark("database.configure.end")
     }
 
     fun closeDatabase() {
@@ -148,6 +151,9 @@ object DatabaseUtils {
         val journal = RestoreJournal(parent, resolvedName)
         val state = journal.readState()
         val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(context)
+        val targetVersion = resolveTargetVersion(context, resolvedName)
+        // A recorded swap may be reconciled before startup registers the cutover authority.
+        val swapVersion = maxOf(targetVersion, state?.targetVersion?.coerceIn(0, DATABASE_VERSION) ?: 0)
 
         cleanupSidecars(restoreTemp)
         if (restoreTemp.exists()) restoreTemp.delete()
@@ -156,6 +162,7 @@ object DatabaseUtils {
         // 1. Missing or empty primary database check with existing recovery artifacts
         if (!dbFile.exists() || dbFile.length() == 0L) {
             if (rollbackFile.exists()) {
+                restorePreferencesRollback(context, prefsRollbackFile)
                 cleanupSidecars(dbFile)
                 Files.move(
                     rollbackFile.toPath(),
@@ -163,12 +170,7 @@ object DatabaseUtils {
                     StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE
                 )
-                if (prefsRollbackFile.exists()) {
-                    runCatching {
-                        org.isoron.uhabits.backup.BackupPreferencesAdapter.importPreferences(sharedPrefs, prefsRollbackFile.readText())
-                    }
-                    prefsRollbackFile.delete()
-                }
+                prefsRollbackFile.delete()
                 sharedPrefs.edit()
                     .putBoolean("pref_sync_review_required", true)
                     .putString("pref_sync_review_reason", "Database restored from recovery rollback")
@@ -183,7 +185,7 @@ object DatabaseUtils {
                 ?.filter { it.length() > 0L }
                 ?.sortedByDescending { it.lastModified() }
             if (!recoveryFiles.isNullOrEmpty()) {
-                val bestCandidate = recoveryFiles.firstOrNull { validateDatabaseBackup(it).isValid }
+                val bestCandidate = recoveryFiles.firstOrNull { validateDatabaseBackup(it, targetVersion).isValid }
                 if (bestCandidate != null) {
                     cleanupSidecars(dbFile)
                     Files.copy(
@@ -213,24 +215,25 @@ object DatabaseUtils {
 
         // Both dbFile and rollbackFile exist.
         if (state?.state == RestoreJournal.State.APPLIED) {
-            val validation = validateDatabaseBackup(dbFile)
+            val validation = validateDatabaseBackup(dbFile, swapVersion)
             if (validation.isValid) {
-                rollbackFile.delete()
-                if (prefsRollbackFile.exists()) prefsRollbackFile.delete()
-                sharedPrefs.edit()
+                check(sharedPrefs.edit()
                     .putBoolean("pref_sync_review_required", true)
                     .putString("pref_sync_review_reason", "Database restored from backup")
-                    .commit()
+                    .commit()) { "Failed to persist the restore sync review gate" }
+                rollbackFile.delete()
+                prefsRollbackFile.delete()
                 journal.clear()
                 Log.i("DatabaseUtils", "Reconciled interrupted restore: APPLIED state confirmed, cleared rollback")
                 return
             }
         }
 
-        val rollbackValidation = validateDatabaseBackup(rollbackFile)
-        val dbValidation = validateDatabaseBackup(dbFile)
+        val interruptedSwap = state?.let { it.state == RestoreJournal.State.SWAPPING && it.timestamp > 0L } == true
+        val rollbackIsValid = validateDatabaseBackup(rollbackFile, swapVersion).isValid
 
-        if (!dbValidation.isValid && rollbackValidation.isValid) {
+        if (rollbackIsValid && (interruptedSwap || !validateDatabaseBackup(dbFile, swapVersion).isValid)) {
+            restorePreferencesRollback(context, prefsRollbackFile)
             cleanupSidecars(dbFile)
             Files.move(
                 rollbackFile.toPath(),
@@ -238,12 +241,7 @@ object DatabaseUtils {
                 StandardCopyOption.REPLACE_EXISTING,
                 StandardCopyOption.ATOMIC_MOVE
             )
-            if (prefsRollbackFile.exists()) {
-                runCatching {
-                    org.isoron.uhabits.backup.BackupPreferencesAdapter.importPreferences(sharedPrefs, prefsRollbackFile.readText())
-                }
-                prefsRollbackFile.delete()
-            }
+            prefsRollbackFile.delete()
             sharedPrefs.edit()
                 .putBoolean("pref_sync_review_required", true)
                 .putString("pref_sync_review_reason", "Database restored from valid rollback candidate")
@@ -279,6 +277,28 @@ object DatabaseUtils {
         Log.w("DatabaseUtils", "Preserved ambiguous rollback file as ${archiveRollback.name}")
     }
 
+    private fun portablePreferences(context: Context, namespace: String) =
+        if (namespace.isBlank()) PreferenceManager.getDefaultSharedPreferences(context)
+        else context.getSharedPreferences("uhabits_prefs_$namespace", Context.MODE_PRIVATE)
+
+    private fun restorePreferencesRollback(context: Context, file: File) {
+        if (!file.exists()) return
+        val content = file.readText()
+        val root = org.json.JSONObject(content)
+        val snapshot = root.optJSONObject("rollbackSnapshot")
+        val adapter = org.isoron.uhabits.backup.BackupPreferencesAdapter
+        if (snapshot == null) {
+            // Older restore journals used a portable archive as their rollback payload.
+            adapter.importPreferences(portablePreferences(context, ""), content)
+        } else {
+            val preferences = portablePreferences(context, root.getString("preferencesNamespace"))
+            adapter.restorePortablePreferencesSnapshot(
+                preferences,
+                snapshot.keys().asSequence().associateWith { snapshot.get(it) }
+            )
+        }
+    }
+
     fun createDatabaseSnapshot(context: Context, tempFile: File): SnapshotInfo {
         val db = openDatabase()
         tempFile.parentFile?.mkdirs()
@@ -294,7 +314,7 @@ object DatabaseUtils {
                 val result = ContainerBackupService.createBackup(AndroidDatabase(db), AndroidDatabase(target), System.currentTimeMillis(), preferences)
                 if (result is BackupCreationResult.Failure) throw IOException(result.error, result.cause)
             } finally { target.close() }
-            val validation = validateDatabaseBackup(tempFile)
+            val validation = validateDatabaseBackup(tempFile, targetVersion = db.version)
             if (!validation.isValid) { tempFile.delete(); throw IOException(validation.errorMessage) }
             return SnapshotInfo(tempFile.length(), requireNotNull(validation.databaseVersion))
         }
@@ -363,6 +383,24 @@ object DatabaseUtils {
             context.contentResolver.openOutputStream(target.uri)?.use { output ->
                 input.copyTo(output)
             } ?: throw IOException("Unable to open target output stream")
+        }
+    }
+
+    fun resolveTargetVersion(
+        context: Context,
+        activeFilename: String = getDatabaseFile(context).name
+    ): Int {
+        val app = context.applicationContext as? HabitsApplication
+        val session = if (app != null && HabitsApplication.isComponentInitialized) {
+            app.component.session
+        } else {
+            null
+        }
+        val isCutoverAuthorized = ProductionCutoverGate.isCutoverAuthorized(activeFilename)
+        return if (session?.isNextArchitecture == true || isCutoverAuthorized) {
+            DATABASE_VERSION
+        } else {
+            LEGACY_DATABASE_VERSION
         }
     }
 
@@ -550,20 +588,19 @@ object DatabaseUtils {
         }
     }
 
-    fun restoreDatabaseFromBackup(context: Context, stagedBackupFile: File) {
+    fun restoreDatabaseFromBackup(context: Context, stagedBackupFile: File): Int {
         val dbFile = getDatabaseFile(context)
         val activeFilename = dbFile.name
         val app = context.applicationContext as? HabitsApplication
         val session = app?.component?.session
         val sharedPrefs = PreferenceManager.getDefaultSharedPreferences(context)
 
+        val preferencesNamespace = session?.takeIf { it.databaseFilename == activeFilename }?.preferencesNamespace.orEmpty()
+        val portablePrefs = portablePreferences(context, preferencesNamespace)
+
         // Phase 1: Validate the entire archive before modifying active state
         val isCutoverAuthorized = ProductionCutoverGate.isCutoverAuthorized(activeFilename)
-        val targetVersion = if (session?.isNextArchitecture == true || isCutoverAuthorized) {
-            DATABASE_VERSION
-        } else {
-            LEGACY_DATABASE_VERSION
-        }
+        val targetVersion = resolveTargetVersion(context, activeFilename)
 
         val validation = validateDatabaseBackup(stagedBackupFile, targetVersion)
         if (validation.compatibilityStatus == org.isoron.uhabits.backup.BackupCompatibilityStatus.REQUIRES_NEXT_AUTHORITY) {
@@ -685,7 +722,7 @@ object DatabaseUtils {
                         runBlocking {
                             wrappedDb.migrateTo(intermediateTarget) { version ->
                                 val filename = "%02d.sql".format(version)
-                                context.assets.open("migrations/$filename").bufferedReader().readText()
+                                context.assets.open("migrations/$filename").bufferedReader().use { it.readText() }
                             }
                         }
                     }
@@ -705,7 +742,7 @@ object DatabaseUtils {
                         runBlocking {
                             wrappedDb.migrateTo(targetVersion) { version ->
                                 val filename = "%02d.sql".format(version)
-                                context.assets.open("migrations/$filename").bufferedReader().readText()
+                                context.assets.open("migrations/$filename").bufferedReader().use { it.readText() }
                             }
                         }
                     }
@@ -731,22 +768,25 @@ object DatabaseUtils {
                 migratedValidation.errorMessage ?: "Migrated backup is invalid"
             }
 
-            if (session?.isExperimental == true) requireNotNull(app).shutdownForDatabaseRestoreRestart()
-            closeDatabase()
-            cleanupSidecars(dbFile)
-
             // Save portable preferences rollback candidate before modifying anything
             if (tempExtractedPrefs != null && tempExtractedPrefs.exists()) {
-                val currentPortableExport = org.isoron.uhabits.backup.BackupPreferencesAdapter.exportPreferences(
-                    sharedPrefs = sharedPrefs,
-                    appId = context.packageName
-                )
-                prefsRollbackFile.writeText(currentPortableExport)
+                val snapshot = org.isoron.uhabits.backup.BackupPreferencesAdapter
+                    .capturePortablePreferencesSnapshot(portablePrefs)
+                val rollback = org.json.JSONObject()
+                    .put("preferencesNamespace", preferencesNamespace)
+                    .put("rollbackSnapshot", org.json.JSONObject(snapshot))
+                prefsRollbackFile.outputStream().use { stream ->
+                    stream.write(rollback.toString().toByteArray(Charsets.UTF_8))
+                    stream.fd.sync()
+                }
             }
 
             journal.recordState(RestoreJournal.State.SWAPPING, targetVersion, stagedBackupFile.absolutePath)
 
             try {
+                if (session?.isExperimental == true) requireNotNull(app).shutdownForDatabaseRestoreRestart()
+                closeDatabase()
+                cleanupSidecars(dbFile)
                 if (dbFile.exists()) {
                     Files.move(
                         dbFile.toPath(),
@@ -778,7 +818,7 @@ object DatabaseUtils {
                 // Phase 7: Safely apply portable preferences if present
                 if (tempExtractedPrefs != null && tempExtractedPrefs.exists()) {
                     org.isoron.uhabits.backup.BackupPreferencesAdapter.importPreferences(
-                        sharedPrefs = sharedPrefs,
+                        sharedPrefs = portablePrefs,
                         jsonStr = tempExtractedPrefs.readText()
                     )
                 }
@@ -787,33 +827,32 @@ object DatabaseUtils {
                     throw IOException("Injected failure after preferences apply")
                 }
 
-                journal.recordState(RestoreJournal.State.APPLIED, targetVersion, stagedBackupFile.absolutePath)
-
-                // Phase 8: Validate the resulting database and restored settings
-                initializeDatabase(context, activeFilename)
+                // Open the replacement without running startup recovery on this in-flight swap.
+                configureDatabaseOpener(context, activeFilename)
                 openDatabase().close()
 
                 // Phase 9: Set or preserve required sync-quarantine gate unconditionally upon restore
-                sharedPrefs.edit()
+                check(sharedPrefs.edit()
                     .putLong("pref_sync_last_log_id", 0L)
                     .putBoolean("pref_sync_review_required", true)
                     .putString("pref_sync_review_reason", "Database restored from backup")
-                    .commit()
-
-                if (session?.isExperimental == true) {
-                    context.getSharedPreferences(session.preferencesNamespace + "_timer", Context.MODE_PRIVATE).edit().clear().commit()
-                }
+                    .commit()) { "Failed to persist the restore sync review gate" }
 
                 if (restoreFailureInjection == RestoreFailureInjection.BEFORE_CLEANUP) {
                     throw IOException("Injected failure before cleanup")
                 }
 
-                // Phase 10: Finalize the transaction and retain recovery data
+                if (session?.isExperimental == true) {
+                    context.getSharedPreferences(session.preferencesNamespace + "_timer", Context.MODE_PRIVATE).edit().clear().commit()
+                }
+
+                journal.recordState(RestoreJournal.State.APPLIED, targetVersion, stagedBackupFile.absolutePath)
                 rollbackFile.delete()
                 prefsRollbackFile.delete()
                 journal.clear()
             } catch (e: Exception) {
                 closeDatabase()
+                restorePreferencesRollback(context, prefsRollbackFile)
                 if (rollbackFile.exists()) {
                     cleanupSidecars(dbFile)
                     Files.move(
@@ -823,15 +862,7 @@ object DatabaseUtils {
                         StandardCopyOption.ATOMIC_MOVE
                     )
                 }
-                if (prefsRollbackFile.exists()) {
-                    runCatching {
-                        org.isoron.uhabits.backup.BackupPreferencesAdapter.importPreferences(
-                            sharedPrefs = sharedPrefs,
-                            jsonStr = prefsRollbackFile.readText()
-                        )
-                    }
-                    prefsRollbackFile.delete()
-                }
+                prefsRollbackFile.delete()
                 sharedPrefs.edit()
                     .putBoolean("pref_sync_review_required", true)
                     .putString("pref_sync_review_reason", "Restore failed and rolled back")
@@ -851,6 +882,7 @@ object DatabaseUtils {
             }
             tempExtractedPrefs?.delete()
         }
+        return backupVersion
     }
 
     fun openDatabase(): SQLiteDatabase {

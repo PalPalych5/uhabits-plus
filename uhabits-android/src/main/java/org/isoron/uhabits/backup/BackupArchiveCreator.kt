@@ -28,6 +28,35 @@ data class ArchiveCreationResult(
     val manifest: BackupArchiveManifest
 )
 
+internal data class BackupManifestAuthorityMetadata(
+    val datasetMode: String,
+    val datasetId: String?,
+    val runtimeAuthorityMode: String,
+    val maxSupportedSchemaVersion: Int
+)
+
+internal fun resolveManifestAuthorityMetadata(
+    isExperimental: Boolean,
+    isNextArchitecture: Boolean,
+    dbVersion: Int,
+    sessionDatasetId: String?
+): BackupManifestAuthorityMetadata {
+    val isNext = isNextArchitecture || dbVersion > LEGACY_DATABASE_VERSION
+    val mode = when {
+        isExperimental -> "EXPERIMENTAL"
+        isNext -> "NEXT_PRODUCTION"
+        else -> "LEGACY_PRODUCTION"
+    }
+    val datasetId = if (isExperimental) sessionDatasetId else "production"
+    val maxSchema = maxOf(org.isoron.uhabits.core.DATABASE_VERSION, dbVersion)
+    return BackupManifestAuthorityMetadata(
+        datasetMode = mode,
+        datasetId = datasetId,
+        runtimeAuthorityMode = mode,
+        maxSupportedSchemaVersion = maxSchema
+    )
+}
+
 object BackupArchiveCreator {
 
     var failureInjection: CreationFailureInjection = CreationFailureInjection.NONE
@@ -191,6 +220,13 @@ object BackupArchiveCreator {
                 preferencesSha256 = preferencesSha256
             )
 
+            val authorityMetadata = resolveManifestAuthorityMetadata(
+                isExperimental = isExperimental,
+                isNextArchitecture = session?.isNextArchitecture == true,
+                dbVersion = dbVersion,
+                sessionDatasetId = session?.datasetId
+            )
+
             // Step 5: Construct manifest
             val manifest = BackupArchiveManifest(
                 archiveFormat = BackupArchiveFormat.ARCHIVE_FORMAT,
@@ -204,15 +240,15 @@ object BackupArchiveCreator {
                 databaseVersion = dbVersion,
                 databaseSha256 = snapshotSha256,
                 databaseSizeBytes = tempSnapshotDb.length(),
-                datasetMode = if (isExperimental) "EXPERIMENTAL" else "LEGACY_PRODUCTION",
-                datasetId = if (isExperimental) session?.datasetId else "production",
+                datasetMode = authorityMetadata.datasetMode,
+                datasetId = authorityMetadata.datasetId,
                 tableInventory = tableInventory,
                 quickCheckResult = "ok",
                 foreignKeyCheckResult = "ok",
                 canonicalContentSha256 = canonicalContentSha256,
                 minSupportedAppVersion = 1,
-                maxSupportedSchemaVersion = 30,
-                runtimeAuthorityMode = if (isExperimental) "EXPERIMENTAL" else "LEGACY_PRODUCTION",
+                maxSupportedSchemaVersion = authorityMetadata.maxSupportedSchemaVersion,
+                runtimeAuthorityMode = authorityMetadata.runtimeAuthorityMode,
                 restorePolicy = "FAIL_CLOSED_ON_INCOMPATIBLE_AUTHORITY",
                 preferencesSha256 = preferencesSha256,
                 preferencesSizeBytes = preferencesBytes.size.toLong(),

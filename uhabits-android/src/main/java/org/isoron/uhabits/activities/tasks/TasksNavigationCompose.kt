@@ -132,6 +132,7 @@ fun TasksNavigationCompose(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .testTag("tasks_navigation_scroll")
                     .then(scrollModifier)
                     .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {
@@ -460,6 +461,7 @@ private fun ContainerRow(
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .then(bgModifier)
+            .testTag("container_row_${item.id.value}")
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -565,6 +567,7 @@ private fun ContainerRow(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
+                    .testTag("container_more_${item.id.value}")
                     .clickable(role = Role.Button, onClick = onMoreClick),
                 contentAlignment = Alignment.Center
             ) {

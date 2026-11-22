@@ -54,6 +54,7 @@ class ContainersActivity : AppCompatActivity() {
         val palette = SettingsThemePaletteResolver.resolve(this, prefs)
         val composeColors = UHabitComposeColors.fromPalette(palette)
         val initialContainerId = intent.getStringExtra(EXTRA_CONTAINER_ID)?.let { ContainerId(it) }
+        val datasetId = appComponent.session.datasetId
 
         // Configure edge-to-edge system bars so Compose can apply WindowInsets padding accurately
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -78,11 +79,12 @@ class ContainersActivity : AppCompatActivity() {
                     onOpenStatistics = { containerId ->
                         ContainerStatisticsActivity.start(this@ContainersActivity, containerId)
                     },
-                    onAddHabitInContainer = { _ ->
+                    onAddHabitInContainer = { containerId ->
                         val intent = org.isoron.uhabits.intents.IntentFactory().startEditActivity(
                             this@ContainersActivity,
                             org.isoron.uhabits.core.models.HabitType.YES_NO.value,
-                            false
+                            initialContainer = containerId,
+                            datasetId = datasetId
                         )
                         startActivity(intent)
                     },

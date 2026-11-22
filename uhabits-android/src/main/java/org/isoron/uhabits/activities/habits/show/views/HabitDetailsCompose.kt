@@ -2,6 +2,8 @@
 
 package org.isoron.uhabits.activities.habits.show.views
 
+import android.content.res.Resources
+
 import android.content.Context
 import android.view.View
 import java.text.NumberFormat
@@ -812,7 +814,7 @@ fun HabitTargetProgress(
             HabitEmptyState(stringResource(R.string.focus_credit_unavailable))
         } else {
             val indices = state.intervals.indices
-            val labels = indices.map { TargetCardView.intervalToLabel(context.resources, state.intervals[it]) }
+            val labels = indices.map { intervalToLabel(context.resources, state.intervals[it]) }
             val values = indices.map { state.values[it] }
             val targets = indices.map { state.targets[it] }
 
@@ -1348,4 +1350,12 @@ fun HabitDetailsScreen(
             )
         }
     }
+}
+
+fun intervalToLabel(resources: Resources, interval: Int): String = when (interval) {
+    1 -> resources.getString(R.string.today)
+    7 -> resources.getString(R.string.week)
+    30 -> resources.getString(R.string.month)
+    91 -> resources.getString(R.string.quarter)
+    else -> resources.getString(R.string.year)
 }

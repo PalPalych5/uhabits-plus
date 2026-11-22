@@ -37,10 +37,13 @@ internal fun statisticsQuerySignature(context: StatisticsQueryContext): String =
         "${context.timezoneId}|${context.sectionScope}|${context.firstWeekday}|" +
         "${context.habitHourOffset}|${context.habitMinuteOffset}"
 
-internal fun formatStatisticsDate(date: LocalDate): String =
+internal fun formatStatisticsDate(
+    date: LocalDate,
+    locale: java.util.Locale = java.util.Locale.getDefault(),
+): String =
     java.time.LocalDate.of(date.year, date.month, date.day).format(
         java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
-            .withLocale(java.util.Locale.getDefault())
+            .withLocale(locale)
     )
 
 /** Supported periods across all analytic domains. */
@@ -560,14 +563,14 @@ data class StatisticsEntityNameSnapshot(
         }
 }
 
-/** Pure representation of a segment within an interactive bar in DiscreteColumnBarChart. */
+/** Pure representation of a segment within an interactive bar in UnifiedStatisticsColumnChart. */
 data class ChartColumnSegment(
     val value: Long,
     val color: Int,
     val label: String = "",
 )
 
-/** Pure representation of a single interactive bar in DiscreteColumnBarChart. */
+/** Pure representation of a single interactive bar in UnifiedStatisticsColumnChart. */
 data class ChartColumnItem(
     val key: String,
     val value: Long,
@@ -580,7 +583,7 @@ data class ChartColumnItem(
     val segments: List<ChartColumnSegment> = emptyList(),
 )
 
-/** Bucketing builder for DiscreteColumnBarChart across periods. */
+/** Bucketing builder for UnifiedStatisticsColumnChart across periods. */
 object DiscreteChartBucketer {
 
     private val RU_MONTHS = listOf("Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек")

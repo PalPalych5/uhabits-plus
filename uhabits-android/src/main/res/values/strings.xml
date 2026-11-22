@@ -491,6 +491,7 @@
     <string name="sync_result_success">Sync complete: %1$d pushed, %2$d pulled.</string>
     <string name="sync_error_config_missing">Sync configuration is missing.</string>
     <string name="sync_error_already_syncing">Sync is already in progress.</string>
+    <string name="sync_error_previous_account_pending">Sign in to the previous sync account to send pending changes before switching accounts.</string>
     <string name="sync_error_session_unavailable">Authorization session is unavailable. Please sign in again.</string>
     <string name="sync_result_signed_in">Signed in to sync.</string>
     <string name="sync_result_signed_out">Signed out from sync on this device.</string>

@@ -44,6 +44,7 @@ import org.isoron.uhabits.core.commands.GoalApplyScope
 import org.isoron.uhabits.core.containers.ContainerId
 import org.isoron.uhabits.core.containers.HabitRef
 import org.isoron.uhabits.core.containers.IconRef
+import org.isoron.uhabits.core.containers.facade.HabitOrganizationFacade
 import org.isoron.uhabits.core.containers.facade.OrganizationAuthorityMode
 import org.isoron.uhabits.core.models.DayTier
 import org.isoron.uhabits.core.models.Frequency
@@ -67,6 +68,18 @@ fun formatFrequency(freqNum: Int, freqDen: Int, resources: Resources): String = 
     freqNum == 1 && freqDen > 1 -> resources.getString(R.string.every_x_days, freqDen)
     freqDen == 7 -> resources.getString(R.string.x_times_per_week, freqNum)
     else -> resources.getString(R.string.x_times_per_y_days, freqNum, freqDen)
+}
+
+internal fun validateCreationContainer(
+    facade: HabitOrganizationFacade,
+    selectedId: String?,
+    selectionDataset: String?,
+    activeDataset: String,
+): ContainerId? {
+    if (selectionDataset != activeDataset || facade.mode != OrganizationAuthorityMode.CONTAINER_LOCAL) return null
+    val id = selectedId?.takeIf { it.isNotBlank() }?.let(::ContainerId) ?: return null
+    val queries = facade.containerQueries ?: return null
+    return id.takeIf { queries.find(it) != null && !queries.isEffectivelyArchived(it) }
 }
 
 class EditHabitActivity : AppCompatActivity(), HabitFormActions {
@@ -173,6 +186,8 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             field = value
             if (::formState.isInitialized) formState.blockId = value
         }
+
+    private var containerSelectionDataset: String? = null
 
     var containerId: String? = null
         get() = if (::formState.isInitialized) formState.containerId else field
@@ -299,7 +314,9 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             timerEnabled = habitType == HabitType.NUMERICAL
             if (facade.mode == OrganizationAuthorityMode.CONTAINER_LOCAL) {
                 blockId = null
-                containerId = null
+                if (intent.getStringExtra(EXTRA_INITIAL_CONTAINER_DATASET) == component.session.datasetId) {
+                    containerId = intent.getStringExtra(EXTRA_INITIAL_CONTAINER_ID)
+                }
                 iconRef = IconRef.None
             }
         }
@@ -326,6 +343,18 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             createArchived = state.getBoolean("createArchived", false)
         } else if (habitId < 0) {
             color = defaultColorForCurrentBlock()
+        }
+
+        if (habitId < 0) {
+            containerSelectionDataset = if (state == null) {
+                component.session.datasetId
+            } else {
+                state.getString(STATE_CONTAINER_DATASET)
+            }
+            containerId = validateCreationContainer(
+                facade, containerId, containerSelectionDataset, component.session.datasetId,
+            )?.value
+            containerSelectionDataset = component.session.datasetId
         }
 
         updateAndroidColor()
@@ -820,7 +849,13 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         }
 
         val isContainerLocal = facade.mode == OrganizationAuthorityMode.CONTAINER_LOCAL
-        val targetContainer = formState.containerId?.let { ContainerId(it) }
+        val targetContainer = if (habitId < 0) {
+            validateCreationContainer(
+                facade, formState.containerId, containerSelectionDataset, component.session.datasetId,
+            )
+        } else {
+            formState.containerId?.let(::ContainerId)
+        }
         val origContainerId = if (habitId >= 0 && original != null && isContainerLocal) {
             facade.getPlacementInfo(original.uuid ?: "", original.blockId).containerId?.value
         } else null
@@ -1030,6 +1065,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             putBoolean("timerEnabled", formState.timerEnabled)
             putLong("blockId", blockId ?: -1L)
             containerId?.let { putString("containerId", it) }
+            putString(STATE_CONTAINER_DATASET, containerSelectionDataset)
             putString("focusSourceContainerId", focusSourceContainerId)
             putBoolean("focusIncludeDescendants", focusIncludeDescendants)
             putString("iconRef", IconRef.toStorageString(iconRef))
@@ -1044,4 +1080,10 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
 
     private fun defaultColorForCurrentBlock(): PaletteColor =
         HabitColorDefaults.forBlock(blockId, currentBlocks())
+
+    companion object {
+        internal const val EXTRA_INITIAL_CONTAINER_ID = "initialContainerId"
+        internal const val EXTRA_INITIAL_CONTAINER_DATASET = "initialContainerDataset"
+        private const val STATE_CONTAINER_DATASET = "containerSelectionDataset"
+    }
 }

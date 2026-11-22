@@ -3,12 +3,10 @@
 package org.isoron.uhabits.backup
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
-/**
- * Durable state recorder for database restore transitions.
- * Guarantees that any interrupted restore operation across process termination
- * or unexpected reboot can be deterministically reconciled on the next cold start.
- */
+/** Records the last completed restore phase for cold-start recovery. */
 class RestoreJournal(
     private val parentDir: File,
     private val databaseFilename: String
@@ -32,7 +30,16 @@ class RestoreJournal(
 
     fun recordState(state: State, targetVersion: Int = 0, sourceBackupPath: String? = null) {
         val line = "${state.name}|$targetVersion|${System.currentTimeMillis()}|${sourceBackupPath.orEmpty()}"
-        journalFile.writeText(line)
+        val pending = File(parentDir, "$databaseFilename.restore.state.tmp")
+        try {
+            pending.outputStream().use {
+                it.write(line.toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            Files.move(pending.toPath(), journalFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            pending.delete()
+        }
     }
 
     fun readState(): Record? {

@@ -11,6 +11,10 @@ import org.isoron.uhabits.core.database.HabitGoalCollisionException
 import org.isoron.uhabits.core.database.HabitGoalData
 import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.Habit
+import org.isoron.uhabits.core.models.DayTier
+import org.isoron.uhabits.core.models.Frequency
+import org.isoron.uhabits.core.models.HabitGoal
+import org.isoron.uhabits.core.models.NumericalHabitType
 import org.isoron.uhabits.core.models.sqlite.SQLModelFactory
 import org.isoron.uhabits.core.models.sqlite.SQLiteHabitList
 import org.isoron.uhabits.core.preferences.Preferences
@@ -27,6 +31,7 @@ import org.isoron.platform.io.querySingle
 import org.isoron.platform.io.run
 import org.isoron.platform.io.runInTransaction
 import org.isoron.platform.time.getToday
+import org.isoron.platform.time.LocalDate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -84,6 +89,7 @@ class SyncCoordinator(
     }
 
     private fun notifySyncStateChanged(isSyncing: Boolean, lastResult: SyncRunResult? = null) {
+        if (disposed) return
         val targets = synchronized(syncListeners) { syncListeners.toList() }
         targets.forEach { it.onSyncStateChanged(isSyncing, lastResult) }
     }
@@ -96,14 +102,19 @@ class SyncCoordinator(
     var isAutoSyncPaused: Boolean = false
 
     private var lastLocalChangeSyncTime = 0L
-    private var isPendingSync = false
+    internal var isPendingSync = false
+    private var nextWorkerToken = 0L
+    internal var activeWorkerToken = 0L
+    internal val syncWorkerRunning: Boolean get() = synchronized(this) { activeWorkerToken != 0L }
     private var syncJob: kotlinx.coroutines.Job? = null
     private val syncScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
     // Account/dataset transitions and local application share this coordinator's monitor.
     private var syncContextGeneration = 0L
+    @Volatile
     private var disposed = false
 
     private class SyncContextChanged : IllegalStateException("Sync context changed")
+    private class PendingChangesFromAnotherAccount : IllegalStateException()
 
     private fun <T> inSyncContext(generation: Long, userId: String, block: () -> T): T =
         synchronized(this) {
@@ -113,68 +124,68 @@ class SyncCoordinator(
             block()
         }
 
+    private val queueAppendedListener: () -> Unit = {
+        if (!disposed && !isAutoSyncPaused) {
+            // Capture may still hold the SQLite writer while sync holds this monitor.
+            syncScope.launch {
+                if (disposed || isAutoSyncPaused) return@launch
+                scheduleBackgroundSync("queue_appended")
+            }
+        }
+    }
+
+    private val commandRunnerListener = object : CommandRunner.Listener {
+        override fun onCommandFinished(command: Command) {
+            if (disposed || isAutoSyncPaused) return
+            if (command is org.isoron.uhabits.core.commands.CreateRepetitionCommand ||
+                command is org.isoron.uhabits.core.commands.AddNumericalEntryOpCommand ||
+                command is org.isoron.uhabits.core.commands.BatchCreateRepetitionCommand ||
+                command is org.isoron.uhabits.core.commands.CreateHabitCommand ||
+                command is org.isoron.uhabits.core.commands.EditHabitCommand ||
+                command is org.isoron.uhabits.core.commands.DeleteHabitsCommand ||
+                command is org.isoron.uhabits.core.commands.ArchiveHabitsCommand ||
+                command is org.isoron.uhabits.core.commands.UnarchiveHabitsCommand ||
+                command is org.isoron.uhabits.core.commands.ClearHabitEntriesCommand ||
+                command is org.isoron.uhabits.core.commands.ClearAllEntriesCommand ||
+                command is org.isoron.uhabits.core.commands.EditHabitGoalCommand
+            ) {
+                scheduleBackgroundSync("local_change")
+            }
+        }
+    }
+
+    private val preferencesListener = object : Preferences.Listener {
+        override fun onSyncPreferencesChanged() {
+            if (disposed) return
+            if (isSyncReady()) {
+                if (hasPendingLocalChanges()) {
+                    scheduleBackgroundSync("preferences_changed")
+                }
+            }
+            notifySyncStateChanged(isSyncing, null)
+        }
+    }
+
     init {
-        SyncInboxSchema.createSchema(modelFactory.database)
         val existingDbCursor = modelFactory.syncStateRepository.getCursor()
         if (existingDbCursor == null && preferences.syncLastLogId > 0L) {
             modelFactory.syncStateRepository.setCursor(preferences.syncLastLogId, System.currentTimeMillis())
         }
 
         if (session.capabilities.syncEnabled && session.mode != org.isoron.uhabits.core.containers.session.DatasetMode.CONTAINER_LOCAL_EXPERIMENTAL) {
-            modelFactory.syncManager.onQueueAppended = {
-                if (isAutoSyncPaused) {
-                    // paused
-                } else if (isSyncing) {
-                    synchronized(this@SyncCoordinator) { isPendingSync = true }
-                } else {
-                    scheduleBackgroundSync("queue_appended")
-                }
-            }
-            commandRunner.addListener(object : CommandRunner.Listener {
-            override fun onCommandFinished(command: Command) {
-                if (isAutoSyncPaused) return
-                if (command is org.isoron.uhabits.core.commands.CreateRepetitionCommand ||
-                    command is org.isoron.uhabits.core.commands.AddNumericalEntryOpCommand ||
-                    command is org.isoron.uhabits.core.commands.BatchCreateRepetitionCommand ||
-                    command is org.isoron.uhabits.core.commands.CreateHabitCommand ||
-                    command is org.isoron.uhabits.core.commands.EditHabitCommand ||
-                    command is org.isoron.uhabits.core.commands.DeleteHabitsCommand ||
-                    command is org.isoron.uhabits.core.commands.ArchiveHabitsCommand ||
-                    command is org.isoron.uhabits.core.commands.UnarchiveHabitsCommand ||
-                    command is org.isoron.uhabits.core.commands.ClearHabitEntriesCommand ||
-                    command is org.isoron.uhabits.core.commands.ClearAllEntriesCommand ||
-                    command is org.isoron.uhabits.core.commands.EditHabitGoalCommand
-                ) {
-                    if (isSyncing) {
-                        synchronized(this@SyncCoordinator) { isPendingSync = true }
-                    } else {
-                        scheduleBackgroundSync("local_change")
-                    }
-                }
-            }
-        })
-        preferences.addListener(object : Preferences.Listener {
-            override fun onSyncPreferencesChanged() {
-                if (isSyncReady()) {
-                    val hasPending = try {
-                        modelFactory.syncQueueRepository.findPending().isNotEmpty()
-                    } catch (e: Exception) {
-                        false
-                    }
-                    if (hasPending) {
-                        scheduleBackgroundSync("preferences_changed")
-                    }
-                }
-                notifySyncStateChanged(isSyncing, null)
-            }
-        })
+            modelFactory.syncManager.onQueueAppended = queueAppendedListener
+            commandRunner.addListener(commandRunnerListener)
+            preferences.addListener(preferencesListener)
         }
     }
 
-    fun hasPendingLocalChanges(): Boolean {
-        return runCatching {
-            modelFactory.syncQueueRepository.findPending().isNotEmpty()
-        }.getOrDefault(false)
+    fun hasPendingLocalChanges(): Boolean = synchronized(this) {
+        if (disposed) return@synchronized false
+        try {
+            modelFactory.syncQueueRepository.hasPending()
+        } catch (e: Exception) {
+            false
+        }
     }
 
     fun scheduleBackgroundSyncIfHasChanges(reason: String) {
@@ -190,23 +201,32 @@ class SyncCoordinator(
         if (!session.capabilities.syncEnabled || !session.capabilities.remoteCallsAllowed || session.isExperimental) {
             return
         }
-        if (!isSyncReady()) {
-            return
-        }
-        preferences.syncLastBackgroundSyncReason = reason
-        preferences.syncLastBackgroundSyncScheduledAt = System.currentTimeMillis()
+        if (!isSyncReady()) return
         synchronized(this) {
+            if (disposed) return
+            preferences.syncLastBackgroundSyncReason = reason
+            preferences.syncLastBackgroundSyncScheduledAt = System.currentTimeMillis()
             isPendingSync = true
-            if (syncJob?.isActive == true) {
+            if (isSyncing || activeWorkerToken != 0L) {
                 return
             }
-            syncJob = syncScope.launch {
+            launchSyncWorkerLocked()
+        }
+    }
+
+    private fun launchSyncWorkerLocked() {
+        if (disposed || activeWorkerToken != 0L) return
+        val myToken = ++nextWorkerToken
+        activeWorkerToken = myToken
+        syncJob = syncScope.launch {
+            try {
                 while (true) {
-                    var shouldRun = false
-                    synchronized(this@SyncCoordinator) {
-                        if (isPendingSync) {
-                            shouldRun = true
+                    val shouldRun = synchronized(this@SyncCoordinator) {
+                        if (disposed || activeWorkerToken != myToken || !isPendingSync) {
+                            false
+                        } else {
                             isPendingSync = false
+                            true
                         }
                     }
                     if (!shouldRun) break
@@ -220,20 +240,39 @@ class SyncCoordinator(
                         kotlinx.coroutines.delay(throttleLimit - timeSinceLast)
                     }
 
-                    if (!isSyncReady()) {
-                        break
-                    }
+                    if (disposed) break
+                    if (!isSyncReady()) continue
 
-                    if (isSyncing) {
-                        synchronized(this@SyncCoordinator) {
+                    val currentlySyncing = synchronized(this@SyncCoordinator) {
+                        if (isSyncing) {
                             isPendingSync = true
+                            true
+                        } else {
+                            false
                         }
+                    }
+                    if (currentlySyncing) {
                         kotlinx.coroutines.delay(5_000L)
                         continue
                     }
 
                     lastLocalChangeSyncTime = System.currentTimeMillis()
-                    runSync(manual = false, allowAfterReview = false, ignoreThrottle = true)
+                    val runResult = runSync(manual = false, allowAfterReview = false, ignoreThrottle = true)
+                    if (runResult is SyncRunResult.Skipped && runResult.reason == "already_syncing") {
+                        synchronized(this@SyncCoordinator) {
+                            if (!disposed) isPendingSync = true
+                        }
+                    }
+                }
+            } finally {
+                synchronized(this@SyncCoordinator) {
+                    if (activeWorkerToken == myToken) {
+                        activeWorkerToken = 0L
+                        syncJob = null
+                        if (isPendingSync && !disposed && !isSyncing) {
+                            launchSyncWorkerLocked()
+                        }
+                    }
                 }
             }
         }
@@ -273,6 +312,7 @@ class SyncCoordinator(
     }
 
     fun syncReadyReason(): SyncReadyReason {
+        if (disposed) return SyncReadyReason.SYNC_DISABLED
         if (!session.capabilities.syncEnabled || !session.capabilities.remoteCallsAllowed || session.isExperimental) {
             return SyncReadyReason.SYNC_DISABLED
         }
@@ -313,7 +353,7 @@ class SyncCoordinator(
         root.put("has_supabase_url", preferences.syncSupabaseUrl.isNotBlank())
         root.put("has_supabase_key", preferences.syncSupabaseAnonKey.isNotBlank())
         root.put("has_access_token", authStore.load()?.accessToken?.isNotBlank() == true)
-        root.put("pending_sync_queue_count", runCatching { modelFactory.syncQueueRepository.findPending().size }.getOrDefault(0))
+        root.put("pending_sync_queue_count", runCatching { modelFactory.syncQueueRepository.countPending() }.getOrDefault(0))
         root.put("last_background_sync_reason", preferences.syncLastBackgroundSyncReason)
         root.put("last_background_sync_scheduled_at", preferences.syncLastBackgroundSyncScheduledAt)
         root.put("last_background_sync_result", preferences.syncLastBackgroundSyncResult.ifBlank { JSONObject.NULL })
@@ -392,29 +432,30 @@ class SyncCoordinator(
     }
 
     suspend fun signIn(email: String, password: String): SyncRunResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        if (!session.capabilities.remoteCallsAllowed || !session.capabilities.syncEnabled || session.isExperimental) {
-            return@withContext configurationMissing("Синхронизация отключена в текущей сессии.")
+        val config = synchronized(this@SyncCoordinator) {
+            if (disposed) return@withContext SyncRunResult.Skipped("sync_context_changed")
+            if (!session.capabilities.remoteCallsAllowed || !session.capabilities.syncEnabled || session.isExperimental) {
+                return@withContext configurationMissing("Синхронизация отключена в текущей сессии.")
+            }
+            requireConfig()
+                ?: return@withContext configurationMissing("Укажите Supabase URL и anon key в режиме разработчика.")
         }
-        val config = requireConfig()
-            ?: return@withContext configurationMissing("Укажите Supabase URL и anon key в режиме разработчика.")
         return@withContext runCatching {
             val session = backend.signIn(config, email.trim(), password)
             synchronized(this@SyncCoordinator) {
                 if (disposed) throw SyncContextChanged()
-                syncContextGeneration++
-                authStore.save(session)
-                val storedUserId = modelFactory.syncStateRepository.getAccountUserId()
-                if (storedUserId != null && storedUserId != session.userId) {
-                    modelFactory.database.runInTransaction {
+                modelFactory.database.runInTransaction {
+                    val storedUserId = modelFactory.syncStateRepository.getAccountUserId() ?: authStore.load()?.userId
+                    if (storedUserId != null && storedUserId != session.userId) {
+                        if (modelFactory.syncQueueRepository.hasPending()) throw PendingChangesFromAnotherAccount()
                         modelFactory.syncStateRepository.clear()
                         modelFactory.syncInboxRepository.clearAll()
                         modelFactory.syncTombstoneRepository.clearAll()
-                        modelFactory.syncStateRepository.setAccountUserId(session.userId, System.currentTimeMillis())
                     }
-                    preferences.syncLastLogId = 0L
-                } else {
                     modelFactory.syncStateRepository.setAccountUserId(session.userId, System.currentTimeMillis())
                 }
+                syncContextGeneration++
+                authStore.save(session)
                 preferences.syncAccountEmail = session.email ?: email.trim()
                 preferences.syncStatus = "idle"
                 preferences.syncStatusDetail = ""
@@ -424,19 +465,34 @@ class SyncCoordinator(
                 SyncRunResult.Success(0, 0)
             }
         }.getOrElse {
-            syncUnavailable("Не удалось войти в аккаунт синхронизации.", it)
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            synchronized(this@SyncCoordinator) {
+                if (disposed) return@getOrElse SyncRunResult.Skipped("sync_context_changed")
+                if (it is PendingChangesFromAnotherAccount) {
+                    return@getOrElse SyncRunResult.Failure(
+                        context.getString(R.string.sync_error_previous_account_pending)
+                            ?: "Sign in to the previous sync account to send pending changes.",
+                        "previous_account_pending"
+                    )
+                }
+                syncUnavailable("Не удалось войти в аккаунт синхронизации.", it)
+            }
         }
     }
 
     suspend fun signOut(): SyncRunResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        if (!session.capabilities.remoteCallsAllowed || !session.capabilities.syncEnabled || session.isExperimental) {
-            return@withContext syncUnavailable("Синхронизация отключена в текущей сессии.", IllegalStateException("Sync disabled in session"))
-        }
         return@withContext runCatching {
             val config = requireConfig()
             val session = synchronized(this@SyncCoordinator) {
+                if (disposed) return@withContext SyncRunResult.Skipped("sync_context_changed")
+                if (!session.capabilities.remoteCallsAllowed || !session.capabilities.syncEnabled || session.isExperimental) {
+                    return@withContext syncUnavailable("Синхронизация отключена в текущей сессии.", IllegalStateException("Sync disabled in session"))
+                }
                 syncContextGeneration++
                 val oldSession = authStore.load()
+                if (oldSession != null && modelFactory.syncStateRepository.getAccountUserId() == null) {
+                    modelFactory.syncStateRepository.setAccountUserId(oldSession.userId, System.currentTimeMillis())
+                }
                 authStore.clear()
                 preferences.syncAccountEmail = null
                 preferences.syncStatus = "signed_out"
@@ -454,11 +510,16 @@ class SyncCoordinator(
             }
             SyncRunResult.Success(0, 0)
         }.getOrElse {
-            syncUnavailable("Не удалось отключить синхронизацию на этом устройстве.", it)
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            synchronized(this@SyncCoordinator) {
+                if (disposed) return@getOrElse SyncRunResult.Skipped("sync_context_changed")
+                syncUnavailable("Не удалось отключить синхронизацию на этом устройстве.", it)
+            }
         }
     }
 
     suspend fun runSync(manual: Boolean, allowAfterReview: Boolean = false, ignoreThrottle: Boolean = false): SyncRunResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (disposed) return@withContext SyncRunResult.Skipped("sync_context_changed")
         if (!session.capabilities.syncEnabled || !session.capabilities.remoteCallsAllowed || session.mode == org.isoron.uhabits.core.containers.session.DatasetMode.CONTAINER_LOCAL_EXPERIMENTAL) {
             return@withContext if (manual) {
                 val rawMsg: String? = try {
@@ -541,6 +602,11 @@ class SyncCoordinator(
                 }
 
                 val (bootstrapResult, pending) = inSyncContext(runGeneration, session.userId) {
+                    val owner = modelFactory.syncStateRepository.getAccountUserId()
+                    check(owner == null || owner == session.userId) { "Sync dataset belongs to another account" }
+                    if (owner == null) {
+                        modelFactory.syncStateRepository.setAccountUserId(session.userId, System.currentTimeMillis())
+                    }
                     repairDefaultBlockUuids()
 
                     val bootstrapResult = ensureBootstrapSyncQueue()
@@ -552,6 +618,7 @@ class SyncCoordinator(
                             val payload = JSONObject(record.payloadJson)
                             if (!payload.has("legacy_plan_raw") &&
                                 unresolvedTasks.getOrPut(record.entityUuid) { hasUnsupportedTaskPlan(record.entityUuid) }) return@mapNotNull null
+                            var enrichedDue = false
                             if (!payload.has("due_kind")) {
                                 val localTask = modelFactory.database.querySingle(
                                     "SELECT due_kind, due_date, due_time_millis, due_zone FROM UserTasks WHERE id = ?",
@@ -560,6 +627,7 @@ class SyncCoordinator(
                                     Quad(stmt.getText(0), stmt.getTextOrNull(1), stmt.getLongOrNull(2), stmt.getTextOrNull(3))
                                 }
                                 if (localTask != null) {
+                                    enrichedDue = true
                                     payload.put("due_kind", localTask.first)
                                     payload.put("due_date", localTask.second ?: JSONObject.NULL)
                                     payload.put("due_time_millis", localTask.third ?: JSONObject.NULL)
@@ -569,9 +637,8 @@ class SyncCoordinator(
                             val raw = payload.optionalString("planned_date")
                             val canonical = normalizeTaskPlannedDateForSync(raw)
                             // Transport copy only: preserve queue identity/order and the stored retry payload.
-                            if (canonical == raw) record else record.copy(
-                                payloadJson = payload.put("planned_date", canonical ?: JSONObject.NULL).toString()
-                            )
+                            if (canonical != raw) payload.put("planned_date", canonical ?: JSONObject.NULL)
+                            if (canonical != raw || enrichedDue) record.copy(payloadJson = payload.toString()) else record
                         } catch (_: IllegalArgumentException) {
                             null // Retain an older unreadable queued payload without blocking other tasks.
                         } catch (_: IndexOutOfBoundsException) {
@@ -584,19 +651,6 @@ class SyncCoordinator(
                 val lastLogIdBefore = inSyncContext(runGeneration, session.userId) {
                     pushed.pushedQueueIds.forEach { queueId ->
                         modelFactory.syncQueueRepository.markPushed(queueId, System.currentTimeMillis())
-                    }
-
-                    val storedUserId = modelFactory.syncStateRepository.getAccountUserId()
-                    if (storedUserId != null && storedUserId != session.userId) {
-                        modelFactory.database.runInTransaction {
-                            modelFactory.syncStateRepository.clear()
-                            modelFactory.syncInboxRepository.clearAll()
-                            modelFactory.syncTombstoneRepository.clearAll()
-                            modelFactory.syncStateRepository.setAccountUserId(session.userId, System.currentTimeMillis())
-                        }
-                        preferences.syncLastLogId = 0L
-                    } else if (storedUserId == null) {
-                        modelFactory.syncStateRepository.setAccountUserId(session.userId, System.currentTimeMillis())
                     }
 
                     val lastLogIdBefore = modelFactory.syncStateRepository.getCursor() ?: preferences.syncLastLogId
@@ -622,7 +676,7 @@ class SyncCoordinator(
 
                     val replayed = replayInbox(ignoreBackoff = manual)
 
-                    val hasPending = modelFactory.syncQueueRepository.findPending().isNotEmpty()
+                    val hasPending = modelFactory.syncQueueRepository.hasPending()
                     preferences.isSyncBootstrapDone = bootstrapResult.complete || (preferences.isSyncBootstrapQueued && !hasPending)
 
                     val details = StringBuilder(
@@ -670,11 +724,13 @@ class SyncCoordinator(
         } finally {
             synchronized(this@SyncCoordinator) {
                 isSyncing = false
+                if (isPendingSync && !disposed && activeWorkerToken == 0L) {
+                    preferences.syncLastBackgroundSyncReason = "local_change_during_sync"
+                    preferences.syncLastBackgroundSyncScheduledAt = System.currentTimeMillis()
+                    launchSyncWorkerLocked()
+                }
             }
             notifySyncStateChanged(false, result)
-            if (synchronized(this@SyncCoordinator) { isPendingSync }) {
-                scheduleBackgroundSync("local_change_during_sync")
-            }
         }
     }
 
@@ -776,8 +832,7 @@ class SyncCoordinator(
         val deviceId = deviceIdProvider.value()
         modelFactory.database.begin()
         try {
-            habitList.reload()
-            val habits = habitList.toList()
+            val habits = readBootstrapHabits()
             if (!session.isNextArchitecture) {
                 val blocks = modelFactory.habitBlockRepository.findAll()
                 for (block in blocksForBootstrap(blocks, habits)) {
@@ -812,9 +867,11 @@ class SyncCoordinator(
                 val habitUuid = if (habit.uuid.isNullOrBlank()) {
                     val newUuid = UUID.randomUUID().toString().replace("-", "")
                     habit.uuid = newUuid
-                    val data = SQLiteHabitList.copyFrom(habit)
-                    data.updatedAt = now
-                    modelFactory.habitRepository.update(data)
+                    modelFactory.database.run("UPDATE Habits SET uuid = ?, updated_at = ? WHERE id = ?") {
+                        bindText(1, newUuid)
+                        bindLong(2, now)
+                        bindLong(3, requireNotNull(habit.id))
+                    }
                     newUuid
                 } else {
                     habit.uuid!!
@@ -854,14 +911,18 @@ class SyncCoordinator(
                     )
                 }
 
-                val entries = habit.originalEntries.getKnown()
-                for (entry in entries) {
-                    val entryUuid = "${habitUuid}:${entry.date.unixTime}"
+                modelFactory.database.query(
+                    """SELECT timestamp, value, notes FROM Repetitions
+                       WHERE habit = ? AND deleted_at IS NULL ORDER BY timestamp DESC""",
+                    requireNotNull(habit.id).toString()
+                ) { entry ->
+                    val timestamp = entry.getLong(0)
+                    val entryUuid = "${habitUuid}:$timestamp"
                     val entryPayload = json(
                         "habit_uuid" to habitUuid,
-                        "entry_date" to entry.date.unixTime.toString(),
-                        "value" to entry.value.toString(),
-                        "notes" to entry.notes
+                        "entry_date" to timestamp.toString(),
+                        "value" to entry.getInt(1).toString(),
+                        "notes" to entry.getTextOrNull(2).orEmpty()
                     )
                     insertedRecords += insertBootstrapRecordIfMissing(
                         opUuid = UUID.randomUUID().toString().replace("-", ""),
@@ -931,8 +992,7 @@ class SyncCoordinator(
         val deviceId = deviceIdProvider.value()
         modelFactory.database.begin()
         try {
-            habitList.reload()
-            val habits = habitList.toList()
+            val habits = readBootstrapHabits()
             if (!session.isNextArchitecture) {
                 val blocks = modelFactory.habitBlockRepository.findAll()
                 for (block in blocksForBootstrap(blocks, habits)) {
@@ -1087,6 +1147,30 @@ class SyncCoordinator(
         }
     }
 
+    private fun readBootstrapHabits(): List<Habit> = modelFactory.habitRepository.findAll().map { data ->
+        val habitId = requireNotNull(data.id)
+        val habit = modelFactory.buildHabit()
+        SQLiteHabitList.copyTo(data, habit)
+        // copyTo may generate a transient UUID for old rows. Bootstrap persists it explicitly.
+        habit.uuid = data.uuid
+        modelFactory.habitExtensionRepository.findByHabitId(habitId)?.let { extension ->
+            habit.dayTier = DayTier.fromString(extension.dayTier)
+            habit.timerEnabled = extension.timerEnabled
+            habit.blockId = extension.blockId
+            habit.statisticsStartDate = extension.statsStartTimestamp?.let(LocalDate::fromUnixTime)
+        }
+        habit.goalHistory = modelFactory.habitGoalRepository.findAllByHabitId(habitId).map { goal ->
+            HabitGoal(
+                effectiveDate = LocalDate.fromUnixTime(goal.effectiveTimestamp),
+                frequency = Frequency(goal.freqNum, goal.freqDen),
+                targetType = NumericalHabitType.fromInt(goal.targetType),
+                targetValue = goal.targetValue,
+                unit = goal.unit,
+            )
+        }.toMutableList()
+        habit
+    }
+
     private fun habitPayload(habit: Habit): String {
         val goal = habit.currentGoal()
         val blockUuid = if (session.isNextArchitecture) {
@@ -1116,14 +1200,10 @@ class SyncCoordinator(
         )
     }
 
-    private fun escape(value: String): String =
-        value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-
-    private fun json(vararg pairs: Pair<String, String?>): String {
-        return pairs.joinToString(prefix = "{", postfix = "}") { (key, value) ->
-            "\"${escape(key)}\":${value?.let { "\"${escape(it)}\"" } ?: "null"}"
-        }
-    }
+    private fun json(vararg pairs: Pair<String, String?>): String =
+        JSONObject().apply {
+            for ((key, value) in pairs) put(key, value ?: JSONObject.NULL)
+        }.toString()
 
     private fun JSONObject.putSection(name: String, block: () -> Any) {
         put(
@@ -1459,9 +1539,6 @@ class SyncCoordinator(
     internal fun applyRemoteEvents(events: List<RemoteSyncEvent>): Int {
         lastSkippedRemoteLogId = null
         if (events.isEmpty()) return 0
-        // Do NOT run destructive cleanupDuplicateDefaultBlocks here.
-        // Duplicate blocks are less harmful than losing habit-sphere assignments.
-
         // Apply in dependency order: habit_block/container metadata first, then habits, then placements/goals/entries, then tasks, focus, contributions.
         val priority = mapOf(
             "habit_block" to 0,
@@ -1476,13 +1553,12 @@ class SyncCoordinator(
 
         var skipped = 0
         val unresolvedHabitBlocks = mutableListOf<UnresolvedHabitBlock>()
-        val unresolvedContainerParents = mutableListOf<Pair<String, String>>()
 
         modelFactory.syncManager.withCapturePaused {
             sortedEvents.forEach { event ->
                 val applied = when (event.entityType) {
                     "habit_block" -> { applyBlock(event); true }
-                    "container" -> { applyContainer(event, unresolvedContainerParents); true }
+                    "container" -> applyContainer(event)
                     "habit" -> {
                         val unresolved = applyHabit(event)
                         if (unresolved != null) unresolvedHabitBlocks.add(unresolved)
@@ -1502,19 +1578,6 @@ class SyncCoordinator(
                     skipped++
                     lastSkippedRemoteLogId = minOf(lastSkippedRemoteLogId ?: event.logId, event.logId)
                     Log.w("SyncCoordinator", "Skipped remote event ${event.entityType} uuid=${event.entityUuid}")
-                }
-            }
-
-            // Second pass for unresolved container parents
-            for ((childUuid, parentUuid) in unresolvedContainerParents) {
-                val parentId = modelFactory.database.querySingle(
-                    "SELECT id FROM Containers WHERE uuid = ?",
-                    parentUuid
-                ) { it.getLong(0) }
-                if (parentId != null) {
-                    modelFactory.database.run(
-                        "UPDATE Containers SET parent_id = $parentId WHERE uuid = '$childUuid'"
-                    )
                 }
             }
 
@@ -1597,6 +1660,7 @@ class SyncCoordinator(
                     )
 
                     val applied = when (record.entityType) {
+                        "container" -> replayContainerParent(record)
                         "user_task" -> {
                             applyUserTask(event)
                         }
@@ -1610,25 +1674,13 @@ class SyncCoordinator(
                     if (applied) {
                         modelFactory.syncInboxRepository.deleteByLogId(record.logId)
                         replayedCount++
-                    } else {
+                    } else if (record.entityType != "container") {
                         modelFactory.syncInboxRepository.recordAttempt(record.logId, now, null, maxAttempts)
                     }
                 }
             }
         }
         return replayedCount
-    }
-
-    /**
-     * Disabled: destructive block cleanup was causing habit sphere assignments to be lost.
-     * Duplicate blocks are safer than silently clearing a habit's sphere.
-     * Kept as a no-op; duplicate candidates are reported in diagnostics only.
-     */
-    @Suppress("unused")
-    private fun cleanupDuplicateDefaultBlocks() {
-        // Intentionally disabled. Do not remap HabitExtensions.block_id or delete blocks here.
-        // Duplicates are visible in diagnostics under 'duplicate_default_block_candidates'.
-        Log.d("SyncCoordinator", "cleanupDuplicateDefaultBlocks: disabled (diagnostics-only mode)")
     }
 
     /**
@@ -2128,8 +2180,8 @@ class SyncCoordinator(
         return newRev
     }
 
-    private fun applyContainer(event: RemoteSyncEvent, unresolvedParents: MutableList<Pair<String, String>>) {
-        if (!isNextSchemaAvailable()) return
+    private fun applyContainer(event: RemoteSyncEvent): Boolean {
+        if (!isNextSchemaAvailable()) return true
         val payload = JSONObject(event.payloadJson)
         val containerUuid = event.entityUuid
         val existing = modelFactory.database.querySingle(
@@ -2140,7 +2192,31 @@ class SyncCoordinator(
         }
         val localUpdatedAt = existing?.second ?: 0L
         val localDeletedAt = existing?.third
-        if (!shouldApply(localUpdatedAt, localDeletedAt, event)) return
+        if (!shouldApply(localUpdatedAt, localDeletedAt, event)) return true
+
+        val parentUuid = if (event.operationType == "delete") null else payload.optionalString("parent_uuid")
+        val parentLocalId = parentUuid?.let {
+            modelFactory.database.querySingle(
+                "SELECT id FROM Containers WHERE uuid = ? AND deleted_at IS NULL",
+                it
+            ) { row -> row.getLong(0) }
+        }
+        if (parentUuid != null && parentLocalId == null) {
+            deferRemoteEvent(
+                SyncInboxRecord(
+                    logId = event.logId,
+                    deviceId = event.deviceId,
+                    opUuid = event.opUuid,
+                    entityType = event.entityType,
+                    entityUuid = event.entityUuid,
+                    operationType = event.operationType,
+                    payloadJson = event.payloadJson,
+                    createdAt = event.createdAt,
+                    receivedAt = System.currentTimeMillis(),
+                    deferredReason = "MISSING_PARENT_CONTAINER"
+                )
+            )
+        }
 
         val revision = ensureRemoteOrganizationRevision(
             event.opUuid,
@@ -2154,7 +2230,7 @@ class SyncCoordinator(
             modelFactory.database.run(
                 "UPDATE Containers SET deleted_at = $deletedAt, updated_at = ${event.createdAt}, revision = $revision WHERE uuid = '$containerUuid'"
             )
-            return
+            return true
         }
 
         val name = payload.optString("name", "Untitled")
@@ -2163,18 +2239,6 @@ class SyncCoordinator(
         val siblingOrder = payload.intOrDefault("sibling_order", 0, event)
         val isArchived = if (payload.optString("is_archived", "false").toBoolean()) 1 else 0
         val createdAt = payload.optionalLong("created_at", event) ?: event.createdAt
-        val parentUuid = payload.optionalString("parent_uuid")
-        val parentLocalId = if (parentUuid != null) {
-            modelFactory.database.querySingle(
-                "SELECT id FROM Containers WHERE uuid = ?",
-                parentUuid
-            ) { it.getLong(0) }
-        } else null
-
-        if (parentUuid != null && parentLocalId == null) {
-            unresolvedParents.add(containerUuid to parentUuid)
-        }
-
         if (existing == null) {
             val stmt = modelFactory.database.prepareStatement(
                 """INSERT INTO Containers (
@@ -2214,6 +2278,28 @@ class SyncCoordinator(
             stmt.step()
             stmt.finalize()
         }
+        return parentUuid == null || parentLocalId != null
+    }
+
+    private fun replayContainerParent(record: SyncInboxRecord): Boolean {
+        val expectedRevision = modelFactory.database.querySingle(
+            "SELECT revision FROM OrganizationChanges WHERE op_uuid = ?", record.opUuid
+        ) { it.getLong(0) } ?: return true
+        val childRevision = modelFactory.database.querySingle(
+            "SELECT revision FROM Containers WHERE uuid = ? AND deleted_at IS NULL", record.entityUuid
+        ) { it.getLong(0) }
+        // A subsequent move or deletion owns the relationship, including equal wall-clock timestamps.
+        if (childRevision != expectedRevision) return true
+        val parentUuid = JSONObject(record.payloadJson).optionalString("parent_uuid") ?: return true
+        val parentId = modelFactory.database.querySingle(
+            "SELECT id FROM Containers WHERE uuid = ? AND deleted_at IS NULL", parentUuid
+        ) { it.getLong(0) } ?: return false
+        modelFactory.database.run("UPDATE Containers SET parent_id = ? WHERE uuid = ? AND revision = ?") {
+            bindLong(1, parentId)
+            bindText(2, record.entityUuid)
+            bindLong(3, expectedRevision)
+        }
+        return true
     }
 
     private fun applyHabitPlacement(event: RemoteSyncEvent): Boolean {
@@ -2802,10 +2888,18 @@ class SyncCoordinator(
 
     fun dispose() {
         synchronized(this) {
+            if (disposed) return
             disposed = true
+            isPendingSync = false
+            activeWorkerToken = 0L
+            syncJob = null
             syncContextGeneration++
         }
-        modelFactory.syncManager.onQueueAppended = null
+        commandRunner.removeListener(commandRunnerListener)
+        preferences.removeListener(preferencesListener)
+        if (modelFactory.syncManager.onQueueAppended === queueAppendedListener) {
+            modelFactory.syncManager.onQueueAppended = null
+        }
         runCatching { syncScope.cancel() }
         synchronized(syncListeners) { syncListeners.clear() }
     }

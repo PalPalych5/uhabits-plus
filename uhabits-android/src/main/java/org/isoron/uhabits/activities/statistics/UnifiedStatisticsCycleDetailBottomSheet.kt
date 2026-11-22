@@ -68,7 +68,10 @@ class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
     )
 
     private val palette: SettingsThemePalette get() = MainTabsThemeBridge.resolve(requireContext())
-    private val isRussian get() = Locale.getDefault().language == "ru"
+    private val activeLocale: Locale
+        get() = context?.let { org.isoron.uhabits.activities.tasks.TaskDueDisplayFormatter.selectedLocale(it) }
+            ?: Locale.getDefault()
+    private val isRussian get() = activeLocale.language == "ru"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

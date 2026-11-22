@@ -729,7 +729,10 @@ open class TimerSessionManager(
 
         val key = unrecordedKey(habitId)
         val totalMillis = statePreferences.getLong(key, 0L)
-        val minutes = elapsedMillisToTenthsMinutes(totalMillis)
+        val creditKey = "${key}_credit"
+        val creditId = statePreferences.getLong(creditKey, 0L)
+        val creditMillis = if (creditId == 0L) totalMillis else statePreferences.getLong("${creditKey}_millis", 0L)
+        val minutes = elapsedMillisToTenthsMinutes(creditMillis)
         if (minutes <= 0.0) {
             inFlightHabits.remove(habitId)
             val callbacks = pendingSaveCallbacks.remove(habitId).orEmpty()
@@ -741,15 +744,28 @@ open class TimerSessionManager(
         try {
             deltaValue = Entry.toScaledValue(minutes)
         } catch (t: Throwable) {
-            // Out of bounds / overflow: leave totalMillis durable in preferences and report error
             inFlightHabits.remove(habitId)
             val callbacks = pendingSaveCallbacks.remove(habitId).orEmpty()
             callbacks.forEach { it.invoke(t) }
             return
         }
 
-        val attemptingToCreditMillis = (minutes * 60_000.0).roundToLong()
-        val today = getToday()
+        val attemptingToCreditMillis = (minutes * 60_000.0).roundToLong().coerceAtMost(creditMillis)
+        val today = if (creditId == 0L) getToday() else org.isoron.platform.time.LocalDate.fromUnixTime(
+            statePreferences.getLong("${creditKey}_date", 0L)
+        )
+        val operationId = if (creditId == 0L) kotlin.random.Random.nextLong(1, Long.MAX_VALUE) else creditId
+        if (!statePreferences.edit()
+                .putLong(creditKey, operationId)
+                .putLong("${creditKey}_millis", creditMillis)
+                .putLong("${creditKey}_date", today.unixTime)
+                .commit()
+        ) {
+            inFlightHabits.remove(habitId)
+            val error = java.io.IOException("Failed to persist timer credit identity")
+            pendingSaveCallbacks.remove(habitId).orEmpty().forEach { it.invoke(error) }
+            return
+        }
         val entry = habit.originalEntries.get(today)
 
         commandRunner.runWithCompletion(
@@ -758,7 +774,8 @@ open class TimerSessionManager(
                 habit = habit,
                 date = today,
                 deltaValue = deltaValue,
-                notes = entry.notes
+                notes = entry.notes,
+                creditId = operationId,
             )
         ) { error ->
             synchronized(saveElapsedLock) {
@@ -772,6 +789,9 @@ open class TimerSessionManager(
                     val currentStored = statePreferences.getLong(key, 0L)
                     val remainingMillis = (currentStored - attemptingToCreditMillis).coerceAtLeast(0L)
                     val editor = statePreferences.edit()
+                        .remove(creditKey)
+                        .remove("${creditKey}_millis")
+                        .remove("${creditKey}_date")
                     if (remainingMillis > 0L) {
                         editor.putLong(key, remainingMillis)
                     } else {
@@ -780,8 +800,7 @@ open class TimerSessionManager(
                     val committed = editor.commit()
                     if (!committed) {
                         val syncError = java.io.IOException(
-                            "Database repetition write succeeded, but clearing unrecorded time from SharedPreferences failed. " +
-                            "Atomicity limitation: cross-process duplicate replay risk exists without SQLite journal table."
+                            "Timer credit committed, but pending preferences could not be cleared."
                         )
                         inFlightHabits.remove(habitId)
                         val callbacks = pendingSaveCallbacks.remove(habitId).orEmpty()
@@ -809,12 +828,6 @@ open class TimerSessionManager(
         synchronized(saveElapsedLock) {
             statePreferences.getLong(unrecordedKey(habitId), 0L)
         }
-
-    fun clearUnrecordedElapsedMillis(habitId: Long) {
-        synchronized(saveElapsedLock) {
-            statePreferences.edit().remove(unrecordedKey(habitId)).commit()
-        }
-    }
 
     fun flushUnrecordedElapsed(habitId: Long, onComplete: ((Throwable?) -> Unit)? = null) {
         saveElapsed(habitId, 0L, onComplete)

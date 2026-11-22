@@ -984,8 +984,6 @@ class StatisticsFragment : Fragment(), ModelObservable.Listener {
         return themeSwitcher.currentTheme.color(paletteColor).toInt()
     }
 
-    fun onTabTransitionStarted() {}
-    fun onTabTransitionEnded() {}
 
     companion object {
         private const val STATE_TAB = "reports.tab"

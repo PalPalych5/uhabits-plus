@@ -299,17 +299,15 @@ fun ContainersComposeScreen(
                 )
             }
 
-            if (confirmArchiveContainer != null) {
+            confirmArchiveContainer?.let { containerToArchive ->
                 ArchiveConfirmDialog(
-                    container = confirmArchiveContainer!!,
+                    container = containerToArchive,
                     colors = colors,
                     onDismiss = { confirmArchiveContainer = null },
                     onConfirmArchive = {
-                        facade.archiveContainer(confirmArchiveContainer!!.id)
+                        facade.archiveContainer(containerToArchive.id)
                         confirmArchiveContainer = null
-                        if (navDestination is ContainersNavDestination.ContainerDetail &&
-                            (navDestination as ContainersNavDestination.ContainerDetail).containerId == confirmArchiveContainer!!.id
-                        ) {
+                        if (shouldNavigateBackAfterArchive(navDestination, containerToArchive.id)) {
                             handleBack()
                         }
                         refresh()
@@ -319,6 +317,13 @@ fun ContainersComposeScreen(
         }
     }
 }
+
+internal fun shouldNavigateBackAfterArchive(
+    navDestination: ContainersNavDestination,
+    archivedContainerId: ContainerId
+): Boolean =
+    navDestination is ContainersNavDestination.ContainerDetail &&
+        navDestination.containerId == archivedContainerId
 
 // ========================================================================
 // 1. BrowseRoot Screen
@@ -343,8 +348,19 @@ private fun BrowseRootScreen(
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
-    val roots = remember(refreshTrigger, searchQuery) {
-        val allRoots = cQueries?.roots(includeArchived = false) ?: emptyList()
+    val allRoots = remember(refreshTrigger) {
+        cQueries?.roots(includeArchived = false) ?: emptyList()
+    }
+
+    val rootCounts = remember(refreshTrigger, allRoots) {
+        allRoots.associate { root ->
+            val directChildren = cQueries?.children(root.id, includeArchived = false)?.size ?: 0
+            val habitsInside = pQueries?.subtreeHabits(root.id)?.size ?: 0
+            root.id to (directChildren to habitsInside)
+        }
+    }
+
+    val roots = remember(allRoots, searchQuery) {
         if (searchQuery.isBlank()) allRoots
         else allRoots.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
     }
@@ -394,8 +410,7 @@ private fun BrowseRootScreen(
                             .border(0.5.dp, Color(colors.divider).copy(alpha = 0.6f), RoundedCornerShape(14.dp))
                     ) {
                         roots.forEachIndexed { index, root ->
-                            val directChildren = cQueries?.children(root.id, includeArchived = false)?.size ?: 0
-                            val habitsInside = pQueries?.subtreeHabits(root.id)?.size ?: 0
+                            val (directChildren, habitsInside) = rootCounts[root.id] ?: (0 to 0)
                             val subText = if (directChildren > 0) {
                                 pluralStringResource(R.plurals.containers_subsections_count, directChildren, directChildren) +
                                     " · " + pluralStringResource(R.plurals.containers_habits_count, habitsInside, habitsInside)

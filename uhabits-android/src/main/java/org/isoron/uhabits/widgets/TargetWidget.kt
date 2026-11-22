@@ -30,7 +30,7 @@ import org.isoron.platform.time.getToday
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.views.TargetChart
 import org.isoron.uhabits.activities.habits.list.views.toShortString
-import org.isoron.uhabits.activities.habits.show.views.TargetCardView.Companion.intervalToLabel
+import org.isoron.uhabits.activities.habits.show.views.intervalToLabel
 import org.isoron.uhabits.core.models.Habit
 import org.isoron.uhabits.core.models.projection.HabitGoalStatus
 import org.isoron.uhabits.core.ui.screens.habits.show.views.TargetCardPresenter

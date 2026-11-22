@@ -62,7 +62,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,7 +87,6 @@ import org.isoron.uhabits.core.commands.ClearAllEntriesCommand
 import org.isoron.uhabits.core.commands.SetGlobalStatisticsStartDateCommand
 import org.isoron.uhabits.core.models.DayTier
 import org.isoron.uhabits.core.models.PaletteColor
-import org.isoron.uhabits.core.models.sqlite.SQLModelFactory
 import org.isoron.uhabits.core.preferences.Preferences
 import org.isoron.uhabits.core.tasks.Task
 import org.isoron.uhabits.intents.IntentFactory
@@ -133,6 +132,7 @@ open class SettingsFragment : Fragment(), OnSharedPreferenceChangeListener {
     private var lazyListState = LazyListState()
     private val sectionBoundsInHost = mutableMapOf<SettingsSectionId, RectF>()
     private var manualSyncInProgress = false
+    private var signInInProgress = false
     private var activeAppearanceDialog: AlertDialog? = null
     private var activeAppearanceDialogKey: String? = null
     private var activeDataDialog: AlertDialog? = null
@@ -1733,29 +1733,43 @@ open class SettingsFragment : Fragment(), OnSharedPreferenceChangeListener {
         }
     }
 
+    private suspend fun runSyncAction(block: suspend () -> SyncRunResult): SyncRunResult =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            SyncRunResult.Failure(
+                "Синхронизация сейчас недоступна.",
+                t.message ?: t::class.simpleName
+            )
+        }
+
     private fun performSignIn(email: String, password: String) {
-        CoroutineScope(Dispatchers.Main).launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    syncCoordinator.signIn(email, password)
+        if (signInInProgress) return
+        signInInProgress = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val result = runSyncAction {
+                    withContext(Dispatchers.IO) {
+                        syncCoordinator.signIn(email, password)
+                    }
                 }
-            }.getOrElse {
-                SyncRunResult.Failure(
-                    "Синхронизация сейчас недоступна.",
-                    it.message ?: it::class.simpleName
-                )
-            }
-            when (result) {
-                is SyncRunResult.Success -> {
-                    Toast.makeText(requireContext(), R.string.sync_result_signed_in, Toast.LENGTH_LONG).show()
-                    rebuildSettingsList()
-                    performSyncNow(allowAfterReview = false)
+                if (!isAdded || view == null) return@launch
+                when (result) {
+                    is SyncRunResult.Success -> {
+                        Toast.makeText(requireContext(), R.string.sync_result_signed_in, Toast.LENGTH_LONG).show()
+                        rebuildSettingsList()
+                        performSyncNow(allowAfterReview = false)
+                    }
+                    is SyncRunResult.Failure -> {
+                        Toast.makeText(requireContext(), result.userMessage, Toast.LENGTH_LONG).show()
+                        rebuildSettingsList()
+                    }
+                    else -> Unit
                 }
-                is SyncRunResult.Failure -> {
-                    Toast.makeText(requireContext(), result.userMessage, Toast.LENGTH_LONG).show()
-                    rebuildSettingsList()
-                }
-                else -> Unit
+            } finally {
+                signInInProgress = false
             }
         }
     }
@@ -1788,13 +1802,8 @@ open class SettingsFragment : Fragment(), OnSharedPreferenceChangeListener {
 
     private fun executeSignOut() {
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = runCatching {
+            val result = runSyncAction {
                 syncCoordinator.signOut()
-            }.getOrElse {
-                SyncRunResult.Failure(
-                    "Синхронизация сейчас недоступна.",
-                    it.message ?: it::class.simpleName
-                )
             }
             if (isAdded) {
                 if (result is SyncRunResult.Success) {
@@ -1829,15 +1838,10 @@ open class SettingsFragment : Fragment(), OnSharedPreferenceChangeListener {
         viewLifecycleOwner.lifecycleScope.launch {
             rebuildSettingsList()
             try {
-                val result = runCatching {
+                val result = runSyncAction {
                     withContext(Dispatchers.IO) {
                         syncCoordinator.runSync(manual = true, allowAfterReview = allowAfterReview)
                     }
-                }.getOrElse {
-                    SyncRunResult.Failure(
-                        "Синхронизация сейчас недоступна.",
-                        it.message ?: it::class.simpleName
-                    )
                 }
                 when (result) {
                     is SyncRunResult.Success -> {
@@ -1861,32 +1865,34 @@ open class SettingsFragment : Fragment(), OnSharedPreferenceChangeListener {
     }
 
     private fun exportSyncDiagnostics() {
-        CoroutineScope(Dispatchers.Main).launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
+        val cacheDir = requireContext().cacheDir
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
                     val report = syncCoordinator.buildDiagnosticsReport(
                         appVersionName = BuildConfig.VERSION_NAME,
                         appVersionCode = BuildConfig.VERSION_CODE
                     )
-                    val file = File(
-                        requireContext().cacheDir,
+                    val outFile = File(
+                        cacheDir,
                         "sync-diagnostics-${System.currentTimeMillis()}.json"
                     )
-                    file.writeText(report, Charsets.UTF_8)
-                    file
+                    outFile.writeText(report, Charsets.UTF_8)
+                    outFile
                 }
+                if (!isAdded) return@launch
+                shareSyncDiagnostics(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.e("SettingsFragment", "Failed to export sync diagnostics", e)
+                if (!isAdded) return@launch
+                Toast.makeText(
+                    requireContext(),
+                    R.string.sync_diagnostics_export_error,
+                    Toast.LENGTH_LONG
+                ).show()
             }
-            result.fold(
-                onSuccess = { shareSyncDiagnostics(it) },
-                onFailure = {
-                    Log.e("SettingsFragment", "Failed to export sync diagnostics", it)
-                    Toast.makeText(
-                        requireContext(),
-                        R.string.sync_diagnostics_export_error,
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            )
         }
     }
 
@@ -1934,37 +1940,7 @@ open class SettingsFragment : Fragment(), OnSharedPreferenceChangeListener {
             message = message,
             isDestructive = shouldReset
         ) {
-            val habitsApp = requireContext().applicationContext as HabitsApplication
-            val component = habitsApp.component
-            
-            Toast.makeText(requireContext(), R.string.demo_data_generating, Toast.LENGTH_SHORT).show()
-            
-            CoroutineScope(Dispatchers.Main).launch {
-                component.syncCoordinator.isAutoSyncPaused = true
-                val success = withContext(Dispatchers.IO) {
-                    try {
-                        DemoDataGenerator.generate(
-                            context = requireContext(),
-                            modelFactory = component.modelFactory as SQLModelFactory,
-                            habitList = component.habitList,
-                            widgetUpdater = component.widgetUpdater,
-                            cache = component.habitCardListCache,
-                            isReset = shouldReset
-                        )
-                        true
-                    } catch (e: Exception) {
-                        Log.e("SettingsFragment", "Failed to generate demo data", e)
-                        false
-                    } finally {
-                        component.syncCoordinator.isAutoSyncPaused = false
-                    }
-                }
-                if (success) {
-                    Toast.makeText(requireContext(), R.string.demo_data_generated_success, Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(requireContext(), R.string.could_not_import, Toast.LENGTH_LONG).show()
-                }
-            }
+            (requireContext().applicationContext as HabitsApplication).generateDemoData(shouldReset)
         }
     }
 
@@ -2203,25 +2179,7 @@ open class SettingsFragment : Fragment(), OnSharedPreferenceChangeListener {
                     isDestructive = false
                 ) {
                     Toast.makeText(requireContext(), "Создание изолированного датасета...", Toast.LENGTH_SHORT).show()
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        val result = sessionManager.createAndActivateExperiment()
-                        withContext(Dispatchers.Main) {
-                            when (result) {
-                                is DatasetActivationResult.Success -> {
-                                    restartForDatasetSession(habitsApp)
-                                }
-                                is DatasetActivationResult.Blocked -> {
-                                    Toast.makeText(requireContext(), result.reason, Toast.LENGTH_LONG).show()
-                                }
-                                is DatasetActivationResult.MigrationFailed -> {
-                                    Toast.makeText(requireContext(), result.reason, Toast.LENGTH_LONG).show()
-                                }
-                                is DatasetActivationResult.ValidationFailed -> {
-                                    Toast.makeText(requireContext(), result.reason, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                    }
+                    habitsApp.createAndRestartIntoExperiment()
                 }
             }
         }

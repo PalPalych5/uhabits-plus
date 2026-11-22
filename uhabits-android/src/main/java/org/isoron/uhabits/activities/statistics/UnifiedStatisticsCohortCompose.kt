@@ -76,6 +76,7 @@ internal fun UnifiedStatisticsCohortBar(
         }
     }
     Column(Modifier.fillMaxWidth().testTag(tag).padding(top = 4.dp, bottom = 4.dp)) {
+        val trackPath = remember { Path() }
         Canvas(
             Modifier.fillMaxWidth().height(24.dp)
                 .then(if (enabled && total > 0 && positive.isNotEmpty()) {
@@ -97,10 +98,9 @@ internal fun UnifiedStatisticsCohortBar(
             if (total <= 0 || positive.isEmpty()) {
                 drawRoundRect(Color(palette.surfaceVariant), cornerRadius = radius)
             } else {
-                val track = Path().apply {
-                    addRoundRect(RoundRect(0f, 0f, size.width, size.height, radius))
-                }
-                clipPath(track) {
+                trackPath.rewind()
+                trackPath.addRoundRect(RoundRect(0f, 0f, size.width, size.height, radius))
+                clipPath(trackPath) {
                     var start = 0f
                     positive.forEachIndexed { index, segment ->
                         val width = if (index == positive.lastIndex) size.width - start

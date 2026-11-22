@@ -103,7 +103,9 @@ val prepareDatabaseMigrationSources by tasks.registering(Sync::class) {
         include(
             "**/TaskDueMigrationRunner.kt",
             "**/TaskDueMigrationAndroidTest.kt",
-            "**/DatabaseUpgradeIntegrityAndroidTest.kt"
+            "**/DatabaseUpgradeIntegrityAndroidTest.kt",
+            "**/SyncCaptureAndroidTest.kt",
+            "**/OrganizationTransactionAndroidTest.kt"
         )
     }
     into(layout.buildDirectory.dir("generated/databaseMigrationSources"))

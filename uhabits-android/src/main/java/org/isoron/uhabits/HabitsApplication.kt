@@ -24,21 +24,32 @@ import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
+import android.util.Log
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import androidx.preference.PreferenceManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.isoron.platform.time.computeToday
 import org.isoron.platform.time.setToday
 import org.isoron.uhabits.activities.main.MainActivity
 import org.isoron.uhabits.activities.main.MainDestination
+import org.isoron.uhabits.core.containers.session.DatasetActivationResult
 import org.isoron.uhabits.core.containers.session.DatasetSession
 import org.isoron.uhabits.core.database.UnsupportedDatabaseVersionException
+import org.isoron.uhabits.core.models.sqlite.SQLModelFactory
 import org.isoron.uhabits.core.reminders.ReminderScheduler
 import org.isoron.uhabits.core.ui.NotificationTray
 import org.isoron.uhabits.inject.HabitsApplicationComponent
 import org.isoron.uhabits.inject.create
 import org.isoron.uhabits.session.DatasetSessionManager
 import org.isoron.uhabits.utils.DatabaseUtils
+import org.isoron.uhabits.utils.DemoDataGenerator
 import org.isoron.uhabits.widgets.WidgetUpdater
 import java.io.File
 
@@ -56,6 +67,9 @@ open class HabitsApplication : Application() {
     private fun notifyDatasetListeners() { datasetListeners.forEach { runCatching { it() } } }
 
     private lateinit var context: Context
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var datasetCreationJob: Job? = null
+    private var demoDataJob: Job? = null
     private var widgetUpdater: WidgetUpdater? = null
     private var reminderScheduler: ReminderScheduler? = null
     private var notificationTray: NotificationTray? = null
@@ -142,7 +156,14 @@ open class HabitsApplication : Application() {
         // A destructive DB restore invalidates every open SQLite/repository/cache handle in the
         // process, so we must shut down and relaunch instead of trying to hot-reload state.
         stopServices()
-        runCatching { component.db.close() }
+        val oldDb = component.db
+        runCatching {
+            component.taskBulkMutationCoordinator.dispose {
+                runCatching { oldDb.close() }
+            }
+        }.onFailure {
+            runCatching { oldDb.close() }
+        }
         DatabaseUtils.closeDatabase()
     }
 
@@ -184,6 +205,68 @@ open class HabitsApplication : Application() {
         rebuildComponent(newSession)
     }
 
+    @androidx.annotation.MainThread
+    fun createAndRestartIntoExperiment() {
+        if (datasetCreationJob?.isActive == true) return
+        datasetCreationJob = applicationScope.launch {
+            val result = withContext(Dispatchers.IO) { sessionManager.createAndActivateExperiment() }
+            val error = when (result) {
+                is DatasetActivationResult.Success -> {
+                    shutdownForDatabaseRestoreRestart()
+                    scheduleProcessRestart(MainDestination.HABITS, showRestoreSuccess = false)
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                    return@launch
+                }
+                is DatasetActivationResult.Blocked -> result.reason
+                is DatasetActivationResult.MigrationFailed -> result.reason
+                is DatasetActivationResult.ValidationFailed -> result.reason
+            }
+            Toast.makeText(this@HabitsApplication, error, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun generateDemoData(isReset: Boolean): Boolean {
+        if (isDatasetRebuilding || demoDataJob?.isActive == true) return false
+        val appComponent = HabitsApplication.component
+        Toast.makeText(this, R.string.demo_data_generating, Toast.LENGTH_SHORT).show()
+        demoDataJob = applicationScope.launch {
+            val previousAutoSyncPaused = appComponent.syncCoordinator.isAutoSyncPaused
+            try {
+                appComponent.syncCoordinator.isAutoSyncPaused = true
+                val success = withContext(Dispatchers.IO) {
+                    if (isDatasetRebuilding || HabitsApplication.component !== appComponent) {
+                        return@withContext null
+                    }
+                    try {
+                        DemoDataGenerator.generate(
+                            context = this@HabitsApplication,
+                            modelFactory = appComponent.modelFactory as SQLModelFactory,
+                            habitList = appComponent.habitList,
+                            widgetUpdater = appComponent.widgetUpdater,
+                            cache = appComponent.habitCardListCache,
+                            isReset = isReset
+                        )
+                        true
+                    } catch (e: Exception) {
+                        Log.e("HabitsApplication", "Failed to generate demo data", e)
+                        false
+                    }
+                }
+                if (success != null && !isDatasetRebuilding && HabitsApplication.component === appComponent) {
+                    val messageRes = if (success) {
+                        R.string.demo_data_generated_success
+                    } else {
+                        R.string.could_not_import
+                    }
+                    Toast.makeText(this@HabitsApplication, messageRes, Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                appComponent.syncCoordinator.isAutoSyncPaused = previousAutoSyncPaused
+            }
+        }
+        return true
+    }
+
     /** Internal preparation entry. It restarts; it never snapshots a live writer graph. */
     fun requestProductionRecoveryPreparation(): Boolean {
         if (component.session.mode != org.isoron.uhabits.core.containers.session.DatasetMode.LEGACY_PRODUCTION) return false
@@ -205,7 +288,14 @@ open class HabitsApplication : Application() {
             runCatching { component.focusCreditController?.dispose() }
             runCatching { component.syncCoordinator.dispose() }
             runCatching { component.timerSessionManager.dispose() }
-            runCatching { component.db.close() }
+            val oldDb = component.db
+            runCatching {
+                component.taskBulkMutationCoordinator.dispose {
+                    runCatching { oldDb.close() }
+                }
+            }.onFailure {
+                runCatching { oldDb.close() }
+            }
         }
 
         DatabaseUtils.closeDatabase()
@@ -305,6 +395,8 @@ open class HabitsApplication : Application() {
     internal open fun currentHabitDate(hourOffset: Int, minuteOffset: Int) = computeToday(hourOffset, minuteOffset)
 
     private fun stopServices() {
+        demoDataJob?.cancel()
+        demoDataJob = null
         reminderScheduler?.stopListening()
         reminderScheduler = null
         widgetUpdater?.stopListening()
