@@ -2,6 +2,10 @@ package org.isoron.uhabits.core.sync
 
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.isoron.platform.ThreadLocalState
 import org.isoron.platform.time.LocalDate
 import org.isoron.uhabits.core.containers.Container
 import org.isoron.uhabits.core.containers.facade.OrganizationAuthorityMode
@@ -34,27 +38,19 @@ class SyncManager(
 ) {
     var authorityMode: OrganizationAuthorityMode = OrganizationAuthorityMode.LEGACY
     var onQueueAppended: (() -> Unit)? = null
-    private var pausedDepth = 0
+    internal val capturePaused = ThreadLocalState { false }
 
     fun now(): Long = nowProvider()
 
-    fun isCaptureEnabled(): Boolean = pausedDepth == 0
+    fun isCaptureEnabled(): Boolean = !capturePaused.get()
 
     fun <T> withCapturePaused(block: () -> T): T {
-        pausedDepth += 1
+        if (capturePaused.get()) return block()
+        capturePaused.set(true)
         return try {
             block()
         } finally {
-            pausedDepth -= 1
-        }
-    }
-
-    suspend fun <T> withCapturePausedSuspend(block: suspend () -> T): T {
-        pausedDepth += 1
-        return try {
-            block()
-        } finally {
-            pausedDepth -= 1
+            capturePaused.clear()
         }
     }
 
@@ -107,25 +103,23 @@ class SyncManager(
             )
         )
 
-    fun enqueueGoalChange(habit: Habit, effectiveDate: LocalDate) =
-        habit.normalizedGoalHistory()
-            .firstOrNull { it.effectiveDate == effectiveDate }
-            ?.let { goal ->
-                enqueue(
-                    "habit_goal",
-                    "${habit.uuid}:goal:${effectiveDate.unixTime}",
-                    "goal_change",
-                    json(
-                        "habit_uuid" to habit.uuid,
-                        "effective_timestamp" to effectiveDate.unixTime.toString(),
-                        "freq_num" to goal.frequency.numerator.toString(),
-                        "freq_den" to goal.frequency.denominator.toString(),
-                        "target_type" to goal.targetType.value.toString(),
-                        "target_value" to goal.targetValue.toString(),
-                        "unit" to goal.unit
-                    )
-                )
-            }
+    internal fun enqueueGoalChange(habitUuid: String, goal: org.isoron.uhabits.core.database.HabitGoalData, deleted: Boolean, updatedAt: Long) =
+        enqueue(
+            "habit_goal",
+            goal.uuid,
+            if (deleted) "delete" else "goal_change",
+            json(
+                "habit_uuid" to habitUuid,
+                "effective_timestamp" to goal.effectiveTimestamp.toString(),
+                "freq_num" to goal.freqNum.toString(),
+                "freq_den" to goal.freqDen.toString(),
+                "target_type" to goal.targetType.toString(),
+                "target_value" to goal.targetValue.toString(),
+                "unit" to goal.unit
+            ),
+            createdAt = updatedAt,
+            notifyQueueAppended = null,
+        )
 
     fun enqueueBlockChange(block: HabitBlockData, operationType: String) {
         if (authorityMode == OrganizationAuthorityMode.CONTAINER_LOCAL) return
@@ -154,7 +148,7 @@ class SyncManager(
             )
         )
 
-    fun recordEntryOp(habit: Habit, date: LocalDate, deltaValue: Int, opType: String, notes: String?) {
+    fun recordEntryOp(habit: Habit, date: LocalDate, deltaValue: Int, opType: String, notes: String?, notifyQueueAppended: (() -> Unit)? = onQueueAppended) {
         if (!isCaptureEnabled()) return
         val habitUuid = habit.uuid ?: return
         val now = now()
@@ -184,7 +178,8 @@ class SyncManager(
                 "notes" to notes
             ),
             createdAt = now,
-            deviceId = deviceId
+            deviceId = deviceId,
+            notifyQueueAppended = notifyQueueAppended,
         )
     }
 
@@ -269,7 +264,11 @@ class SyncManager(
         )
     }
 
-    fun enqueueUserTask(task: UserTask, operationType: String = "upsert") {
+    fun enqueueUserTask(
+        task: UserTask,
+        operationType: String = "upsert",
+        notifyQueueAppended: (() -> Unit)? = onQueueAppended,
+    ) {
         val dueKind = when (task.due) {
             is TaskDue.None -> "NONE"
             is TaskDue.Day -> "DAY"
@@ -300,11 +299,16 @@ class SyncManager(
                 "created_at" to task.createdAt.toString(),
                 "updated_at" to task.updatedAt.toString()
             ),
-            createdAt = task.updatedAt
+            createdAt = task.updatedAt,
+            notifyQueueAppended = notifyQueueAppended,
         )
     }
 
-    fun enqueueUserTaskDelete(taskId: String, deletedAt: Long) {
+    fun enqueueUserTaskDelete(
+        taskId: String,
+        deletedAt: Long,
+        notifyQueueAppended: (() -> Unit)? = onQueueAppended,
+    ) {
         tombstoneRepository?.recordTombstone("user_task", taskId, deletedAt)
         inboxRepository?.purgeForEntity("user_task", taskId)
         enqueue(
@@ -316,11 +320,12 @@ class SyncManager(
                 "deleted_at" to deletedAt.toString(),
                 "updated_at" to deletedAt.toString()
             ),
-            createdAt = deletedAt
+            createdAt = deletedAt,
+            notifyQueueAppended = notifyQueueAppended,
         )
     }
 
-    fun enqueueFocusSession(session: FocusSession, operationType: String = "upsert") {
+    fun enqueueFocusSession(session: FocusSession, operationType: String = "upsert", notifyQueueAppended: (() -> Unit)? = onQueueAppended) {
         if (operationType == "delete") {
             tombstoneRepository?.recordTombstone("focus_session", session.id.value, session.updatedAt)
             inboxRepository?.purgeForEntity("focus_session", session.id.value)
@@ -343,11 +348,12 @@ class SyncManager(
                 "updated_at" to session.updatedAt.toString(),
                 "primary_target_type" to session.primaryTargetType?.name,
                 "organization_context" to session.organizationContext
-            )
+            ),
+            notifyQueueAppended = notifyQueueAppended,
         )
     }
 
-    fun enqueueContribution(contribution: Contribution, operationType: String = "upsert") {
+    fun enqueueContribution(contribution: Contribution, operationType: String = "upsert", notifyQueueAppended: (() -> Unit)? = onQueueAppended) {
         enqueue(
             "contribution",
             contribution.id.value,
@@ -363,7 +369,8 @@ class SyncManager(
                 "updated_at" to contribution.updatedAt.toString(),
                 "removed_at" to contribution.removedAt?.toString(),
                 "source_rule_id" to contribution.sourceRuleId?.value
-            )
+            ),
+            notifyQueueAppended = notifyQueueAppended,
         )
     }
 
@@ -389,7 +396,8 @@ class SyncManager(
         operationType: String,
         payloadJson: String,
         createdAt: Long = now(),
-        deviceId: String = deviceIdProvider()
+        deviceId: String = deviceIdProvider(),
+        notifyQueueAppended: (() -> Unit)? = onQueueAppended,
     ) {
         if (!isCaptureEnabled()) return
         queueRepository.insert(
@@ -403,15 +411,9 @@ class SyncManager(
                 deviceId = deviceId
             )
         )
-        onQueueAppended?.invoke()
+        notifyQueueAppended?.invoke()
     }
 
-    private fun json(vararg pairs: Pair<String, String?>): String {
-        return pairs.joinToString(prefix = "{", postfix = "}") { (key, value) ->
-            "\"${escape(key)}\":${value?.let { "\"${escape(it)}\"" } ?: "null"}"
-        }
-    }
-
-    private fun escape(value: String): String =
-        value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+    private fun json(vararg pairs: Pair<String, String?>): String =
+        JsonObject(pairs.associate { (key, value) -> key to (value?.let(::JsonPrimitive) ?: JsonNull) }).toString()
 }

@@ -73,7 +73,7 @@ class HabitCardListCache(
     logging: Logging
 ) : CommandRunner.Listener {
 
-    private val logger = logging.getLogger("HabitCardListCache")
+    private val logger: org.isoron.uhabits.core.io.Logger? = logging.getLogger("HabitCardListCache")
     /** Optional dataset read capability; production legacy leaves this unset. Batch called once per refresh. */
     var effectiveSnapshots: ((List<Habit>) -> Map<HabitRef, EffectiveHabitReadSnapshot>)? = null
     /** QA-only stage timings. Disabled unless the capture test explicitly installs a listener. */
@@ -271,7 +271,7 @@ class HabitCardListCache(
         lastRefreshFailed = false
         if (currentFetchTask != null) currentFetchTask!!.cancel()
         val task = RefreshTask(++refreshGeneration)
-        logger.info("refreshAllHabits requested, gen=$refreshGeneration")
+        logger?.info("refreshAllHabits requested, gen=$refreshGeneration")
         HabitStartupTiming.mark("cache.refresh.request", refreshGeneration)
         pendingRefreshTasks.add(task)
         currentFetchTask = task
@@ -628,15 +628,15 @@ class HabitCardListCache(
 
         @Synchronized
         override suspend fun doInBackground() {
-            logger.info("doInBackground started for gen=$generation, target=$targetId")
+            logger?.info("doInBackground started for gen=$generation, target=$targetId")
             try {
                 prepareInBackground()
-                logger.info("doInBackground finished prepare for gen=$generation, habits=${newData.habits.size}, bgComplete=$backgroundComplete")
+                logger?.info("doInBackground finished prepare for gen=$generation, habits=${newData.habits.size}, bgComplete=$backgroundComplete")
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 trace("cache.failed")
                 fetchFailure = e
-                logger.error(e)
+                logger?.error(e)
                 runner?.publishProgress(this, Int.MIN_VALUE)
                 throw e
             }
@@ -734,12 +734,12 @@ class HabitCardListCache(
         }
 
         override fun onPostExecute() = withCacheLock {
-            logger.info("onPostExecute for gen=$generation, target=$targetId, isCurrent=${isCurrent()}, bgComplete=$backgroundComplete, hasLoaded=$hasLoaded")
+            logger?.info("onPostExecute for gen=$generation, target=$targetId, isCurrent=${isCurrent()}, bgComplete=$backgroundComplete, hasLoaded=$hasLoaded")
             finished(this)
             if (!isCurrent() || !backgroundComplete) {
                 trace("cache.superseded")
                 if (!hasLoaded && !shutDown && targetId == null && currentFetchTask == null) {
-                    logger.info("Retrying refreshAllHabits because !hasLoaded")
+                    logger?.info("Retrying refreshAllHabits because !hasLoaded")
                     refreshAllHabits()
                 }
                 return@withCacheLock
@@ -763,7 +763,7 @@ class HabitCardListCache(
             }
             hasLoaded = true
             trace("cache.publish.end")
-            logger.info("onPostExecute COMPLETED: gen=$generation, habits=${data.habits.size}, hasLoaded=$hasLoaded")
+            logger?.info("onPostExecute COMPLETED: gen=$generation, habits=${data.habits.size}, hasLoaded=$hasLoaded")
             listener.onRefreshFinished()
             HabitStartupTiming.mark("cache.publish.end", generation)
             timingObserver?.invoke("cache.publish", started.elapsedNow().inWholeNanoseconds / 1e6)
@@ -809,7 +809,7 @@ class HabitCardListCache(
 
             // Workaround for https://github.com/iSoron/uhabits/issues/968
             val checkedToPosition = if (toPosition > data.habits.size) {
-                logger.error("performMove: $toPosition is strictly higher than ${data.habits.size}")
+                logger?.error("performMove: $toPosition is strictly higher than ${data.habits.size}")
                 data.habits.size
             } else {
                 toPosition

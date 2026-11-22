@@ -132,6 +132,18 @@ class SQLiteOrganizationStore(
     }
 
     override fun updateState(newRevision: OrganizationRevision) {
+        val insertStmt = db.prepareStatement(
+            """
+            INSERT OR IGNORE INTO OrganizationState (
+                id, dataset_uuid, foundation_version, mode, cutover_revision,
+                current_revision, cutover_at, source_schema_version, source_snapshot_sha256
+            ) VALUES (1, '', 1, 'CONTAINER_LOCAL', 1, ?, 0, 29, '')
+            """.trimIndent()
+        )
+        insertStmt.bindLong(1, newRevision.value)
+        insertStmt.step()
+        insertStmt.finalize()
+
         val stmt = db.prepareStatement("UPDATE OrganizationState SET current_revision = ? WHERE id = 1")
         stmt.bindLong(1, newRevision.value)
         stmt.step()

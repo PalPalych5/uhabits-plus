@@ -40,8 +40,17 @@ import kotlin.test.assertTrue
 class DatasetPerformanceBenchmarkTest {
 
     private val baseDate = LocalDate(2026, 10, 31)
-    private val reportFile = File("D:/DevData/TestArtifacts/sprint03-jvm-perf-metrics.txt")
-    private val tempDir = File("D:/DevData/Temp")
+    private val artifactsRoot = System.getenv("TEST_ARTIFACTS_HOME") ?: System.getProperty("java.io.tmpdir")
+    private val reportFile = File(artifactsRoot, "sprint03-jvm-perf-metrics.txt")
+    private val tempDir = File(System.getProperty("java.io.tmpdir"))
+
+    @org.junit.Before
+    fun requireBenchmarkFlag() {
+        org.junit.Assume.assumeTrue(
+            "Performance benchmarks run only when -Duhabits.runBenchmarks=true",
+            System.getProperty("uhabits.runBenchmarks") == "true"
+        )
+    }
 
     enum class StatefulTestLevel(
         val seedsCount: Int,

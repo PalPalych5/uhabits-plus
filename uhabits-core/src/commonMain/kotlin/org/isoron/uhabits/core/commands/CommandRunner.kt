@@ -114,11 +114,14 @@ open class CommandRunner(
     }
 
     open fun addListener(l: Listener) {
-        listeners.add(l)
+        synchronized(listeners) {
+            if (!listeners.contains(l)) listeners.add(l)
+        }
     }
 
     open fun notifyListeners(command: Command) {
-        for (l in listeners.toList()) {
+        val snapshot = synchronized(listeners) { listeners.toList() }
+        for (l in snapshot) {
             val started = TimeSource.Monotonic.markNow()
             l.onCommandFinished(command)
             timingObserver?.invoke("observer.${l::class.simpleName}", started.elapsedNow().inWholeNanoseconds / 1e6)
@@ -126,7 +129,9 @@ open class CommandRunner(
     }
 
     open fun removeListener(l: Listener) {
-        listeners.remove(l)
+        synchronized(listeners) {
+            listeners.remove(l)
+        }
     }
 
     val listenerCount: Int get() = synchronized(listeners) { listeners.size }

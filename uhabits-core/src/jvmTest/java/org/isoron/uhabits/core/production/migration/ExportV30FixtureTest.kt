@@ -11,6 +11,7 @@ import org.isoron.platform.io.run
 import org.isoron.uhabits.core.containers.migration.SemanticMigrationFixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
 import java.io.File
 
@@ -20,7 +21,12 @@ class ExportV30FixtureTest {
 
     @Test
     fun exportV30FixtureForEmulator() = runBlocking {
-        val targetFile = File("D:/DevData/Temp/v30_dev_test.db")
+        Assume.assumeTrue(
+            "Fixture export runs only when -Duhabits.exportFixtures=true",
+            System.getProperty("uhabits.exportFixtures") == "true"
+        )
+        val tempRoot = System.getenv("TEST_ARTIFACTS_HOME") ?: System.getProperty("java.io.tmpdir")
+        val targetFile = File(tempRoot, "v30_dev_test.db")
         if (targetFile.exists()) targetFile.delete()
         targetFile.parentFile.mkdirs()
 

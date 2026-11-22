@@ -35,15 +35,6 @@ data class HabitData(
 class HabitRepository(private val db: Database) {
     // Reused statements require operation-level locking, including row extraction.
     // Individual statement locks cannot protect a reset/bind/step/read sequence.
-    private val findAllStmt by lazy {
-        db.prepareStatement(
-            """SELECT id, name, description, question, freq_num, freq_den, color,
-               position, reminder_hour, reminder_min, reminder_days, highlight,
-               archived, type, target_value, target_type, unit, uuid, updated_at, deleted_at
-               FROM Habits WHERE deleted_at IS NULL ORDER BY position"""
-        )
-    }
-
     private val insertStmt by lazy {
         db.prepareStatement(
             """INSERT INTO Habits(name, description, question, freq_num, freq_den,
@@ -80,14 +71,20 @@ class HabitRepository(private val db: Database) {
         )
     }
 
-    @Synchronized
     fun findAll(): List<HabitData> {
-        findAllStmt.reset()
-        val results = mutableListOf<HabitData>()
-        while (findAllStmt.step() == StepResult.ROW) {
-            results.add(readRow(findAllStmt))
+        val stmt = db.prepareStatement(
+            """SELECT id, name, description, question, freq_num, freq_den, color,
+               position, reminder_hour, reminder_min, reminder_days, highlight,
+               archived, type, target_value, target_type, unit, uuid, updated_at, deleted_at
+               FROM Habits WHERE deleted_at IS NULL ORDER BY position"""
+        )
+        try {
+            return buildList {
+                while (stmt.step() == StepResult.ROW) add(readRow(stmt))
+            }
+        } finally {
+            stmt.finalize()
         }
-        return results
     }
 
     @Synchronized

@@ -42,6 +42,7 @@ kotlin {
             dependencies {
                 implementation(kotlin("stdlib-common"))
                 implementation(libs.kotlinx.coroutines.core)
+                implementation(libs.kotlinx.serialization.json)
                 compileOnly(libs.kotlin.inject.runtime)
             }
         }

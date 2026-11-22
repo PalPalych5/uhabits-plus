@@ -56,16 +56,17 @@ interface DatabaseOpener {
 }
 
 fun Database.run(sql: String) {
-    val stmt = prepareStatement(sql)
-    stmt.step()
-    stmt.finalize()
+    run(sql) {}
 }
 
 fun Database.run(sql: String, bind: PreparedStatement.() -> Unit) {
     val stmt = prepareStatement(sql)
-    stmt.bind()
-    stmt.step()
-    stmt.finalize()
+    try {
+        stmt.bind()
+        stmt.step()
+    } finally {
+        stmt.finalize()
+    }
 }
 
 fun Database.queryInt(sql: String): Int {
@@ -119,13 +120,16 @@ inline fun Database.query(
     block: (PreparedStatement) -> Unit
 ) {
     val stmt = prepareStatement(sql)
-    for (i in params.indices) {
-        stmt.bindText(i + 1, params[i])
+    try {
+        for (i in params.indices) {
+            stmt.bindText(i + 1, params[i])
+        }
+        while (stmt.step() == StepResult.ROW) {
+            block(stmt)
+        }
+    } finally {
+        stmt.finalize()
     }
-    while (stmt.step() == StepResult.ROW) {
-        block(stmt)
-    }
-    stmt.finalize()
 }
 
 inline fun <T> Database.querySingle(
@@ -134,12 +138,14 @@ inline fun <T> Database.querySingle(
     block: (PreparedStatement) -> T
 ): T? {
     val stmt = prepareStatement(sql)
-    for (i in params.indices) {
-        stmt.bindText(i + 1, params[i])
+    return try {
+        for (i in params.indices) {
+            stmt.bindText(i + 1, params[i])
+        }
+        if (stmt.step() == StepResult.ROW) block(stmt) else null
+    } finally {
+        stmt.finalize()
     }
-    val result = if (stmt.step() == StepResult.ROW) block(stmt) else null
-    stmt.finalize()
-    return result
 }
 
 suspend fun Database.migrateTo(targetVersion: Int, loadMigrationSQL: suspend (Int) -> String) {

@@ -16,15 +16,6 @@ data class EntryOpRecord(
 )
 
 class EntryOpRepository(private val db: Database) {
-    private val insertStmt by lazy {
-        db.prepareStatement(
-            """INSERT OR REPLACE INTO EntryOps(
-               op_uuid, habit_uuid, entry_timestamp, delta_value, op_type,
-               notes, device_id, created_at, deleted_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"""
-        )
-    }
-
     private val findByHabitAndTimestampStmt by lazy {
         db.prepareStatement(
             """SELECT op_uuid, habit_uuid, entry_timestamp, delta_value, op_type,
@@ -44,17 +35,26 @@ class EntryOpRepository(private val db: Database) {
     }
 
     fun insert(record: EntryOpRecord) {
-        insertStmt.reset()
-        insertStmt.bindText(1, record.opUuid)
-        insertStmt.bindText(2, record.habitUuid)
-        insertStmt.bindLong(3, record.entryTimestamp)
-        insertStmt.bindInt(4, record.deltaValue)
-        insertStmt.bindText(5, record.opType)
-        if (record.notes != null) insertStmt.bindText(6, record.notes) else insertStmt.bindNull(6)
-        insertStmt.bindText(7, record.deviceId)
-        insertStmt.bindLong(8, record.createdAt)
-        if (record.deletedAt != null) insertStmt.bindLong(9, record.deletedAt) else insertStmt.bindNull(9)
-        insertStmt.step()
+        val stmt = db.prepareStatement(
+            """INSERT OR REPLACE INTO EntryOps(
+               op_uuid, habit_uuid, entry_timestamp, delta_value, op_type,
+               notes, device_id, created_at, deleted_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+        )
+        try {
+            stmt.bindText(1, record.opUuid)
+            stmt.bindText(2, record.habitUuid)
+            stmt.bindLong(3, record.entryTimestamp)
+            stmt.bindInt(4, record.deltaValue)
+            stmt.bindText(5, record.opType)
+            if (record.notes != null) stmt.bindText(6, record.notes) else stmt.bindNull(6)
+            stmt.bindText(7, record.deviceId)
+            stmt.bindLong(8, record.createdAt)
+            if (record.deletedAt != null) stmt.bindLong(9, record.deletedAt) else stmt.bindNull(9)
+            stmt.step()
+        } finally {
+            stmt.finalize()
+        }
     }
 
     fun findActive(habitUuid: String, entryTimestamp: Long): List<EntryOpRecord> {

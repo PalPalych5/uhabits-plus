@@ -3,8 +3,9 @@ package org.isoron.uhabits.core.database
 
 import org.isoron.platform.io.Database
 import org.isoron.platform.io.PreparedStatement
-import org.isoron.platform.io.StepResult
+import org.isoron.platform.io.query
 import org.isoron.platform.io.queryLong
+import org.isoron.platform.io.querySingle
 import org.isoron.platform.io.run
 import org.isoron.uhabits.core.containers.facade.OrganizationAuthorityMode
 import kotlin.uuid.ExperimentalUuidApi
@@ -25,68 +26,35 @@ data class HabitBlockData(
 class HabitBlockRepository(private val db: Database) {
     var authorityMode: OrganizationAuthorityMode = OrganizationAuthorityMode.LEGACY
 
-    private val findAllStmt by lazy {
-        db.prepareStatement(
+    fun findAll(): List<HabitBlockData> = buildList {
+        db.query(
             """SELECT id, name, color, icon, position, is_archived, uuid, updated_at, deleted_at
                FROM HabitBlocks WHERE deleted_at IS NULL ORDER BY position"""
-        )
-    }
-    private val findByIdStmt by lazy {
-        db.prepareStatement(
-            """SELECT id, name, color, icon, position, is_archived, uuid, updated_at, deleted_at
-               FROM HabitBlocks WHERE id = ? AND deleted_at IS NULL"""
-        )
-    }
-    private val insertStmt by lazy {
-        db.prepareStatement(
-            """INSERT INTO HabitBlocks(name, color, icon, position, is_archived, uuid, updated_at, deleted_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
-        )
-    }
-    private val updateStmt by lazy {
-        db.prepareStatement(
-            """UPDATE HabitBlocks
-               SET name = ?, color = ?, icon = ?, position = ?, is_archived = ?, uuid = ?, updated_at = ?, deleted_at = ?
-               WHERE id = ?"""
-        )
-    }
-    private val findByUuidStmt by lazy {
-        db.prepareStatement(
-            """SELECT id, name, color, icon, position, is_archived, uuid, updated_at, deleted_at
-               FROM HabitBlocks WHERE uuid = ? LIMIT 1"""
-        )
+        ) { add(readRow(it)) }
     }
 
-    fun findAll(): List<HabitBlockData> {
-        findAllStmt.reset()
-        val results = mutableListOf<HabitBlockData>()
-        while (findAllStmt.step() == StepResult.ROW) {
-            results.add(readRow(findAllStmt))
-        }
-        return results
-    }
+    fun findById(id: Long): HabitBlockData? = db.querySingle(
+        """SELECT id, name, color, icon, position, is_archived, uuid, updated_at, deleted_at
+           FROM HabitBlocks WHERE id = ? AND deleted_at IS NULL""",
+        id.toString(),
+        block = ::readRow
+    )
 
-    fun findById(id: Long): HabitBlockData? {
-        findByIdStmt.reset()
-        findByIdStmt.bindLong(1, id)
-        if (findByIdStmt.step() != StepResult.ROW) return null
-        return readRow(findByIdStmt)
-    }
-
-    fun findByUuid(uuid: String): HabitBlockData? {
-        findByUuidStmt.reset()
-        findByUuidStmt.bindText(1, uuid)
-        if (findByUuidStmt.step() != StepResult.ROW) return null
-        return readRow(findByUuidStmt)
-    }
+    fun findByUuid(uuid: String): HabitBlockData? = db.querySingle(
+        """SELECT id, name, color, icon, position, is_archived, uuid, updated_at, deleted_at
+           FROM HabitBlocks WHERE uuid = ? LIMIT 1""",
+        uuid,
+        block = ::readRow
+    )
 
     fun insert(data: HabitBlockData): Long {
         check(authorityMode == OrganizationAuthorityMode.LEGACY) {
             "Cannot insert HabitBlock in CONTAINER_LOCAL mode. HabitBlocks are frozen legacy snapshots."
         }
-        insertStmt.reset()
-        bindForInsert(insertStmt, normalizeForWrite(data))
-        insertStmt.step()
+        db.run(
+            """INSERT INTO HabitBlocks(name, color, icon, position, is_archived, uuid, updated_at, deleted_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)"""
+        ) { bindForInsert(this, normalizeForWrite(data)) }
         return db.queryLong("SELECT last_insert_rowid()")
     }
 
@@ -94,11 +62,15 @@ class HabitBlockRepository(private val db: Database) {
         check(authorityMode == OrganizationAuthorityMode.LEGACY) {
             "Cannot update HabitBlock in CONTAINER_LOCAL mode. HabitBlocks are frozen legacy snapshots."
         }
-        updateStmt.reset()
         val normalized = normalizeForWrite(data)
-        bindForInsert(updateStmt, normalized)
-        updateStmt.bindLong(9, normalized.id!!)
-        updateStmt.step()
+        db.run(
+            """UPDATE HabitBlocks
+               SET name = ?, color = ?, icon = ?, position = ?, is_archived = ?, uuid = ?, updated_at = ?, deleted_at = ?
+               WHERE id = ?"""
+        ) {
+            bindForInsert(this, normalized)
+            bindLong(9, normalized.id!!)
+        }
     }
 
     fun softDelete(id: Long, deletedAt: Long) {

@@ -1,8 +1,13 @@
 package org.isoron.uhabits.core.userTasks.tags
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.isoron.platform.io.TestDatabaseHelper
 import org.isoron.platform.io.queryLong
+import org.isoron.platform.io.queryString
 import org.isoron.platform.io.run
 import org.isoron.platform.io.runInTransaction
 import org.isoron.platform.io.setVersion
@@ -17,6 +22,59 @@ import org.isoron.uhabits.core.userTasks.sqlite.UserTaskSchema
 import kotlin.test.*
 
 class TaskTagRepositoryTest {
+    @Test fun outboxPreservesNamesAndEscapesStoredTagIds() = runTest {
+        val db = TestDatabaseHelper.createEmptyDatabase()
+        try {
+            UserTaskSchema.createSchema(db)
+            TaskTagSchema.createSchema(db)
+            var sequence = 0
+            val repo = TaskTagRepository(db, { "id-${++sequence}" }, { 1L })
+            val task = UserTask(TaskId("one"), "One", createdAt = 1, updatedAt = 1)
+            SQLiteUserTaskRepository(db).save(task)
+
+            val name = "Quotes \" backslash \\ },] Кириллица 😀"
+            val tag = repo.create(name)
+            assertEquals(
+                name,
+                Json.parseToJsonElement(db.queryString("SELECT payload FROM TaskTagOutbox"))
+                    .jsonObject.getValue("name").jsonPrimitive.content,
+            )
+            assertFailsWith<IllegalArgumentException> { repo.rename(tag.id, "Bad\u0001name") }
+            assertFailsWith<IllegalArgumentException> { repo.rename(tag.id, "") }
+            val renamed = repo.rename(tag.id, "$name\r\n\tupdated")
+            assertEquals("$name updated", renamed.name)
+            val renamePayload = db.queryString("SELECT payload FROM TaskTagOutbox ORDER BY rowid DESC LIMIT 1")
+            assertEquals(
+                renamed.name,
+                Json.parseToJsonElement(renamePayload).jsonObject.getValue("name").jsonPrimitive.content,
+            )
+
+            // Existing datasets can contain IDs other than the current generator's UUID hex.
+            val storedId = "stored\r\n\t\u0001\\\",]🧩"
+            db.run("INSERT INTO TaskTags(id,name,normalized_name,updated_at) VALUES(?,'Stored','stored',1)") {
+                bindText(1, storedId)
+            }
+            val linkPayload = "SELECT payload FROM TaskTagOutbox WHERE entity_type='task_tag_links'"
+            repo.setTags(task.id, setOf(storedId, tag.id))
+            repo.setTags(task.id, setOf(storedId, tag.id))
+            assertEquals(setOf(storedId, tag.id), repo.getTagIds(task.id))
+            assertEquals(1L, db.queryLong("SELECT COUNT(*) FROM TaskTagOutbox WHERE entity_type='task_tag_links'"))
+            val payload = db.queryString(linkPayload)
+            assertFalse(payload.any { it.code < 0x20 })
+            assertEquals(
+                listOf(tag.id, storedId),
+                Json.parseToJsonElement(payload).jsonObject.getValue("tag_ids").jsonArray
+                    .map { it.jsonPrimitive.content },
+            )
+
+            repo.setTags(task.id, emptySet())
+            assertEquals(
+                "{\"tag_ids\":[]}",
+                db.queryString("$linkPayload ORDER BY rowid DESC LIMIT 1"),
+            )
+        } finally { db.close() }
+    }
+
     @Test fun globalManyToManyRenameDeduplicateAndDelete() = runTest {
         val db = TestDatabaseHelper.createEmptyDatabase()
         try {

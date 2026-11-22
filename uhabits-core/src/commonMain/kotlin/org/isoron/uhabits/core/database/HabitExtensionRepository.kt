@@ -2,6 +2,8 @@ package org.isoron.uhabits.core.database
 
 import org.isoron.platform.io.Database
 import org.isoron.platform.io.StepResult
+import org.isoron.platform.io.querySingle
+import org.isoron.platform.io.run
 import org.isoron.uhabits.core.containers.facade.OrganizationAuthorityMode
 
 data class HabitExtensionData(
@@ -32,46 +34,41 @@ class HabitExtensionRepository(private val db: Database) {
         }
     }
 
-    private val findByHabitIdStmt by lazy {
+    private val findByHabitIdSql by lazy {
         val selectCols = if (hasMissingDataPolicyColumn) {
             "habit_id, day_tier, timer_enabled, block_id, stats_start_timestamp, missing_data_policy"
         } else {
             "habit_id, day_tier, timer_enabled, block_id, stats_start_timestamp"
         }
-        db.prepareStatement("SELECT $selectCols FROM HabitExtensions WHERE habit_id = ?")
+        "SELECT $selectCols FROM HabitExtensions WHERE habit_id = ?"
     }
-    private val upsertStmt by lazy {
+
+    private val upsertSql by lazy {
         if (hasMissingDataPolicyColumn) {
-            db.prepareStatement(
-                """INSERT OR REPLACE INTO HabitExtensions(habit_id, day_tier, timer_enabled, block_id, stats_start_timestamp, missing_data_policy)
-                   VALUES (?, ?, ?, ?, ?, ?)"""
-            )
+            """INSERT OR REPLACE INTO HabitExtensions(habit_id, day_tier, timer_enabled, block_id, stats_start_timestamp, missing_data_policy)
+               VALUES (?, ?, ?, ?, ?, ?)"""
         } else {
-            db.prepareStatement(
-                """INSERT OR REPLACE INTO HabitExtensions(habit_id, day_tier, timer_enabled, block_id, stats_start_timestamp)
-                   VALUES (?, ?, ?, ?, ?)"""
-            )
+            """INSERT OR REPLACE INTO HabitExtensions(habit_id, day_tier, timer_enabled, block_id, stats_start_timestamp)
+               VALUES (?, ?, ?, ?, ?)"""
         }
-    }
-    private val deleteStmt by lazy {
-        db.prepareStatement("DELETE FROM HabitExtensions WHERE habit_id = ?")
-    }
-    private val deleteAllStmt by lazy {
-        db.prepareStatement("DELETE FROM HabitExtensions")
     }
 
     fun findByHabitId(habitId: Long): HabitExtensionData? {
-        findByHabitIdStmt.reset()
-        findByHabitIdStmt.bindLong(1, habitId)
-        if (findByHabitIdStmt.step() != StepResult.ROW) return null
-        return HabitExtensionData(
-            habitId = findByHabitIdStmt.getLong(0),
-            dayTier = findByHabitIdStmt.getText(1),
-            timerEnabled = findByHabitIdStmt.getInt(2) != 0,
-            blockId = findByHabitIdStmt.getLongOrNull(3),
-            statsStartTimestamp = findByHabitIdStmt.getLongOrNull(4),
-            missingDataPolicy = if (hasMissingDataPolicyColumn) findByHabitIdStmt.getIntOrNull(5) else null
-        )
+        val stmt = db.prepareStatement(findByHabitIdSql)
+        return try {
+            stmt.bindLong(1, habitId)
+            if (stmt.step() != StepResult.ROW) return null
+            HabitExtensionData(
+                habitId = stmt.getLong(0),
+                dayTier = stmt.getText(1),
+                timerEnabled = stmt.getInt(2) != 0,
+                blockId = stmt.getLongOrNull(3),
+                statsStartTimestamp = stmt.getLongOrNull(4),
+                missingDataPolicy = if (hasMissingDataPolicyColumn) stmt.getIntOrNull(5) else null
+            )
+        } finally {
+            stmt.finalize()
+        }
     }
 
     fun upsert(data: HabitExtensionData) {
@@ -84,38 +81,21 @@ class HabitExtensionRepository(private val db: Database) {
         val effectiveMissingPolicy = if (hasMissingDataPolicyColumn) data.missingDataPolicy else null
         if (existing == data.copy(blockId = blockIdToWrite, missingDataPolicy = effectiveMissingPolicy)) return
 
-        upsertStmt.reset()
-        upsertStmt.bindLong(1, data.habitId)
-        upsertStmt.bindText(2, data.dayTier)
-        upsertStmt.bindInt(3, if (data.timerEnabled) 1 else 0)
-        if (blockIdToWrite != null) {
-            upsertStmt.bindLong(4, blockIdToWrite)
-        } else {
-            upsertStmt.bindNull(4)
-        }
-        if (data.statsStartTimestamp != null) {
-            upsertStmt.bindLong(5, data.statsStartTimestamp)
-        } else {
-            upsertStmt.bindNull(5)
-        }
-        if (hasMissingDataPolicyColumn) {
-            if (data.missingDataPolicy != null) {
-                upsertStmt.bindInt(6, data.missingDataPolicy)
-            } else {
-                upsertStmt.bindNull(6)
+        db.run(upsertSql) {
+            bindLong(1, data.habitId)
+            bindText(2, data.dayTier)
+            bindInt(3, if (data.timerEnabled) 1 else 0)
+            if (blockIdToWrite != null) bindLong(4, blockIdToWrite) else bindNull(4)
+            if (data.statsStartTimestamp != null) bindLong(5, data.statsStartTimestamp) else bindNull(5)
+            if (hasMissingDataPolicyColumn) {
+                if (effectiveMissingPolicy != null) bindInt(6, effectiveMissingPolicy) else bindNull(6)
             }
         }
-        upsertStmt.step()
     }
 
-    fun delete(habitId: Long) {
-        deleteStmt.reset()
-        deleteStmt.bindLong(1, habitId)
-        deleteStmt.step()
+    fun delete(habitId: Long) = db.run("DELETE FROM HabitExtensions WHERE habit_id = ?") {
+        bindLong(1, habitId)
     }
 
-    fun deleteAll() {
-        deleteAllStmt.reset()
-        deleteAllStmt.step()
-    }
+    fun deleteAll() = db.run("DELETE FROM HabitExtensions")
 }

@@ -33,8 +33,15 @@ open class Preferences(private val storage: Storage) {
     private val listeners: MutableList<Listener>
     private var shouldReverseCheckmarks: Boolean? = null
     open fun addListener(listener: Listener) {
-        listeners.add(listener)
+        synchronized(listeners) {
+            if (!listeners.contains(listener)) listeners.add(listener)
+        }
     }
+
+    open val listenerCount: Int
+        get() = synchronized(listeners) { listeners.size }
+
+    private fun snapshotListeners(): List<Listener> = synchronized(listeners) { listeners.toList() }
 
     open fun getDefaultHabitColor(fallbackColor: Int): Int {
         return storage.getInt(
@@ -249,7 +256,9 @@ open class Preferences(private val storage: Storage) {
         }
 
     open fun removeListener(listener: Listener) {
-        listeners.remove(listener)
+        synchronized(listeners) {
+            listeners.remove(listener)
+        }
     }
 
     open fun clear() {
@@ -262,7 +271,7 @@ open class Preferences(private val storage: Storage) {
 
     open fun setNotificationsSticky(sticky: Boolean) {
         storage.putBoolean("pref_sticky_notifications", sticky)
-        for (l in listeners) l.onNotificationsChanged()
+        for (l in snapshotListeners()) l.onNotificationsChanged()
     }
 
     open fun shouldMakeNotificationsSticky(): Boolean {
@@ -280,14 +289,14 @@ open class Preferences(private val storage: Storage) {
         set(reverse) {
             shouldReverseCheckmarks = reverse
             storage.putBoolean("pref_checkmark_reverse_order", reverse)
-            for (l in listeners) l.onCheckmarkSequenceChanged()
+            for (l in snapshotListeners()) l.onCheckmarkSequenceChanged()
         }
 
     open var isMidnightDelayEnabled: Boolean
         get() = storage.getBoolean("pref_midnight_delay", true)
         set(enabled) {
             storage.putBoolean("pref_midnight_delay", enabled)
-            for (l in listeners) l.onCheckmarkSequenceChanged()
+            for (l in snapshotListeners()) l.onCheckmarkSequenceChanged()
         }
 
     open val midnightDelayHours: Int
@@ -345,7 +354,7 @@ open class Preferences(private val storage: Storage) {
         get() = storage.getBoolean("pref_unknown_enabled", false)
         set(value) {
             storage.putBoolean("pref_unknown_enabled", value)
-            for (l in listeners) l.onQuestionMarksChanged()
+            for (l in snapshotListeners()) l.onQuestionMarksChanged()
         }
 
     /**
@@ -496,19 +505,19 @@ open class Preferences(private val storage: Storage) {
         }
 
     open fun notifySyncFinished() {
-        for (l in listeners) l.onSyncFinished()
+        for (l in snapshotListeners()) l.onSyncFinished()
     }
 
     open fun notifySyncPreferencesChanged() {
-        for (l in listeners) l.onSyncPreferencesChanged()
+        for (l in snapshotListeners()) l.onSyncPreferencesChanged()
     }
 
     open fun notifyCardCornersChanged() {
-        for (l in listeners) l.onCardCornersChanged()
+        for (l in snapshotListeners()) l.onCardCornersChanged()
     }
 
     open fun notifyHabitListAppearanceChanged() {
-        for (l in listeners) l.onHabitListAppearanceChanged()
+        for (l in snapshotListeners()) l.onHabitListAppearanceChanged()
     }
 
     interface Listener {

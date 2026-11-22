@@ -2,6 +2,17 @@
 
 package org.isoron.uhabits.core.containers.backup
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
 import org.isoron.uhabits.core.containers.migration.Sha256
 
 data class ContainerBackupManifest(
@@ -19,41 +30,21 @@ data class ContainerBackupManifest(
     val contributionsSha256: String = "",
     val sourceRulesSha256: String = "",
 ) {
-    fun toJson(): String {
-        val sb = StringBuilder()
-        sb.append("{\n")
-        sb.append("  \"format_version\": ").append(formatVersion).append(",\n")
-        sb.append("  \"source_schema_version\": ").append(sourceSchemaVersion).append(",\n")
-        sb.append("  \"foundation_version\": ").append(foundationVersion).append(",\n")
-        sb.append("  \"dataset_mode\": \"").append(escapeJson(datasetMode)).append("\",\n")
-        sb.append("  \"dataset_uuid\": \"").append(escapeJson(datasetUuid)).append("\",\n")
-        sb.append("  \"created_at\": ").append(createdAt).append(",\n")
-        sb.append("  \"source_snapshot_sha256\": \"").append(escapeJson(sourceSnapshotSha256)).append("\",\n")
-        sb.append("  \"canonical_checksum\": \"").append(escapeJson(canonicalChecksum)).append("\",\n")
-        sb.append("  \"focus_sessions_sha256\": \"").append(escapeJson(focusSessionsSha256)).append("\",\n")
-        sb.append("  \"contributions_sha256\": \"").append(escapeJson(contributionsSha256)).append("\",\n")
-        sb.append("  \"source_rules_sha256\": \"").append(escapeJson(sourceRulesSha256)).append("\",\n")
-
-        sb.append("  \"app_settings\": {")
-        val settingsEntries = appSettings.entries.toList()
-        for (i in settingsEntries.indices) {
-            val (k, v) = settingsEntries[i]
-            sb.append("\"").append(escapeJson(k)).append("\": ").append(v)
-            if (i < settingsEntries.size - 1) sb.append(", ")
-        }
-        sb.append("},\n")
-
-        sb.append("  \"non_secret_preferences\": {")
-        val prefsEntries = nonSecretPreferences.entries.toList()
-        for (i in prefsEntries.indices) {
-            val (k, v) = prefsEntries[i]
-            sb.append("\"").append(escapeJson(k)).append("\": \"").append(escapeJson(v)).append("\"")
-            if (i < prefsEntries.size - 1) sb.append(", ")
-        }
-        sb.append("}\n")
-        sb.append("}")
-        return sb.toString()
-    }
+    fun toJson(): String = buildJsonObject {
+        put("format_version", formatVersion)
+        put("source_schema_version", sourceSchemaVersion)
+        put("foundation_version", foundationVersion)
+        put("dataset_mode", datasetMode)
+        put("dataset_uuid", datasetUuid)
+        put("created_at", createdAt)
+        put("source_snapshot_sha256", sourceSnapshotSha256)
+        put("canonical_checksum", canonicalChecksum)
+        put("focus_sessions_sha256", focusSessionsSha256)
+        put("contributions_sha256", contributionsSha256)
+        put("source_rules_sha256", sourceRulesSha256)
+        put("app_settings", JsonObject(appSettings.mapValues { JsonPrimitive(it.value) }))
+        put("non_secret_preferences", JsonObject(nonSecretPreferences.mapValues { JsonPrimitive(it.value) }))
+    }.toString()
 
     companion object {
         const val CURRENT_FORMAT_VERSION = 4
@@ -91,73 +82,35 @@ data class ContainerBackupManifest(
         }
 
         fun fromJson(json: String): ContainerBackupManifest {
-            val formatVersion = extractInt(json, "format_version") ?: 1
-            val sourceSchemaVersion = extractInt(json, "source_schema_version") ?: 29
-            val foundationVersion = extractInt(json, "foundation_version") ?: CURRENT_FOUNDATION_VERSION
-            val datasetMode = extractString(json, "dataset_mode") ?: "CONTAINER_LOCAL"
-            val datasetUuid = extractString(json, "dataset_uuid") ?: ""
-            val createdAt = extractLong(json, "created_at") ?: 0L
-            val sourceSnapshotSha256 = extractString(json, "source_snapshot_sha256") ?: ""
-            val canonicalChecksum = extractString(json, "canonical_checksum") ?: ""
-
-            val appSettings = extractMapLong(json, "app_settings")
-            val nonSecretPreferences = extractMapString(json, "non_secret_preferences")
-
+            val fields = Json.parseToJsonElement(json).jsonObject
             return ContainerBackupManifest(
-                formatVersion = formatVersion,
-                sourceSchemaVersion = sourceSchemaVersion,
-                foundationVersion = foundationVersion,
-                datasetMode = datasetMode,
-                datasetUuid = datasetUuid,
-                createdAt = createdAt,
-                sourceSnapshotSha256 = sourceSnapshotSha256,
-                canonicalChecksum = canonicalChecksum,
-                appSettings = appSettings,
-                nonSecretPreferences = nonSecretPreferences,
-                focusSessionsSha256 = extractString(json, "focus_sessions_sha256") ?: "",
-                contributionsSha256 = extractString(json, "contributions_sha256") ?: "",
-                sourceRulesSha256 = extractString(json, "source_rules_sha256") ?: "",
+                formatVersion = fields.value("format_version")?.asNumber()?.int ?: 1,
+                sourceSchemaVersion = fields.value("source_schema_version")?.asNumber()?.int ?: 29,
+                foundationVersion = fields.value("foundation_version")?.asNumber()?.int ?: CURRENT_FOUNDATION_VERSION,
+                datasetMode = fields.value("dataset_mode")?.asString() ?: "CONTAINER_LOCAL",
+                datasetUuid = fields.value("dataset_uuid")?.asString().orEmpty(),
+                createdAt = fields.value("created_at")?.asNumber()?.long ?: 0L,
+                sourceSnapshotSha256 = fields.value("source_snapshot_sha256")?.asString().orEmpty(),
+                canonicalChecksum = fields.value("canonical_checksum")?.asString().orEmpty(),
+                appSettings = fields.value("app_settings")?.jsonObject
+                    ?.mapValues { it.value.asNumber().long }.orEmpty(),
+                nonSecretPreferences = fields.value("non_secret_preferences")?.jsonObject
+                    ?.mapValues { it.value.asString() }.orEmpty(),
+                focusSessionsSha256 = fields.value("focus_sessions_sha256")?.asString().orEmpty(),
+                contributionsSha256 = fields.value("contributions_sha256")?.asString().orEmpty(),
+                sourceRulesSha256 = fields.value("source_rules_sha256")?.asString().orEmpty(),
             )
         }
 
-        private fun escapeJson(s: String): String =
-            s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t")
+        private fun JsonObject.value(key: String): JsonElement? = get(key)?.takeUnless { it is JsonNull }
 
-        private fun extractString(json: String, key: String): String? {
-            val regex = Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"")
-            return regex.find(json)?.groupValues?.get(1)
+        private fun JsonElement.asString(): String = jsonPrimitive.let {
+            require(it.isString) { "Expected a JSON string in the backup manifest" }
+            it.content
         }
 
-        private fun extractInt(json: String, key: String): Int? {
-            val regex = Regex("\"$key\"\\s*:\\s*(\\d+)")
-            return regex.find(json)?.groupValues?.get(1)?.toIntOrNull()
-        }
-
-        private fun extractLong(json: String, key: String): Long? {
-            val regex = Regex("\"$key\"\\s*:\\s*(\\d+)")
-            return regex.find(json)?.groupValues?.get(1)?.toLongOrNull()
-        }
-
-        private fun extractMapLong(json: String, key: String): Map<String, Long> {
-            val blockRegex = Regex("\"$key\"\\s*:\\s*\\{([^}]*)\\}")
-            val content = blockRegex.find(json)?.groupValues?.get(1) ?: return emptyMap()
-            val entryRegex = Regex("\"([^\"]+)\"\\s*:\\s*(\\d+)")
-            return entryRegex.findAll(content).associate {
-                it.groupValues[1] to it.groupValues[2].toLong()
-            }
-        }
-
-        private fun extractMapString(json: String, key: String): Map<String, String> {
-            val blockRegex = Regex("\"$key\"\\s*:\\s*\\{([^}]*)\\}")
-            val content = blockRegex.find(json)?.groupValues?.get(1) ?: return emptyMap()
-            val entryRegex = Regex("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"")
-            return entryRegex.findAll(content).associate {
-                it.groupValues[1] to it.groupValues[2]
-            }
+        private fun JsonElement.asNumber(): JsonPrimitive = jsonPrimitive.also {
+            require(!it.isString) { "Expected a JSON integer in the backup manifest" }
         }
     }
 }

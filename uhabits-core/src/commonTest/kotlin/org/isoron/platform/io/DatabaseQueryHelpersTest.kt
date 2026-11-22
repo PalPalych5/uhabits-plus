@@ -3,11 +3,43 @@ package org.isoron.platform.io
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DatabaseQueryHelpersTest {
+    @Test
+    fun statementsCloseWhenBindingOrReadingThrows() = runTest {
+        val db = TestDatabaseHelper.createEmptyDatabase()
+        try {
+            var closed = 0
+            val tracked = object : Database by db {
+                override fun prepareStatement(sql: String): PreparedStatement {
+                    val stmt = db.prepareStatement(sql)
+                    return object : PreparedStatement by stmt {
+                        override fun finalize() {
+                            stmt.finalize()
+                            closed++
+                        }
+                    }
+                }
+            }
+            assertFailsWith<IllegalStateException> {
+                tracked.run("SELECT ?") { error("binding failed") }
+            }
+            assertFailsWith<IllegalStateException> {
+                tracked.query("SELECT 1") { error("reader failed") }
+            }
+            assertFailsWith<IllegalStateException> {
+                tracked.querySingle("SELECT 1") { error("reader failed") }
+            }
+            assertEquals(3, closed)
+        } finally {
+            db.close()
+        }
+    }
+
     @Test
     fun testQueryIteratesAllRows() = runTest {
         val db = TestDatabaseHelper.createEmptyDatabase()

@@ -1,5 +1,8 @@
 package org.isoron.uhabits.core.userTasks.tags
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.isoron.platform.io.Database
 import org.isoron.platform.io.PreparedStatement
 import org.isoron.platform.io.StepResult
@@ -52,7 +55,7 @@ class TaskTagRepository(
         execute("INSERT INTO TaskTags(id,name,normalized_name,updated_at) VALUES(?,?,?,?)") {
             bindText(1, tag.id); bindText(2, tag.name); bindText(3, display.lowercase()); bindLong(4, now)
         }
-        capture("task_tag", tag.id, "upsert", "{\"name\":${json(tag.name)}}", now)
+        capture("task_tag", tag.id, "upsert", JsonObject(mapOf("name" to JsonPrimitive(tag.name))), now)
         tag
     }
 
@@ -64,7 +67,7 @@ class TaskTagRepository(
         execute("UPDATE TaskTags SET name=?,normalized_name=?,updated_at=? WHERE id=?") {
             bindText(1, display); bindText(2, display.lowercase()); bindLong(3, now); bindText(4, id)
         }
-        capture("task_tag", id, "upsert", "{\"name\":${json(display)}}", now)
+        capture("task_tag", id, "upsert", JsonObject(mapOf("name" to JsonPrimitive(display))), now)
         TaskTag(id, display)
     }
 
@@ -72,7 +75,7 @@ class TaskTagRepository(
         if (readTags("SELECT id,name FROM TaskTags WHERE id=?", id).isEmpty()) return@runInTransaction
         execute("DELETE FROM TaskTagLinks WHERE tag_id=?") { bindText(1, id) }
         execute("DELETE FROM TaskTags WHERE id=?") { bindText(1, id) }
-        capture("task_tag", id, "delete", "{}", clock())
+        capture("task_tag", id, "delete", JsonObject(emptyMap()), clock())
     }
 
     fun setTags(taskId: TaskId, ids: Set<String>) = db.runInTransaction {
@@ -86,13 +89,15 @@ class TaskTagRepository(
         for (id in ids) execute("INSERT INTO TaskTagLinks(task_id,tag_id) VALUES(?,?)") {
             bindText(1, taskId.value); bindText(2, id)
         }
-        capture("task_tag_links", taskId.value, "upsert", "{\"tag_ids\":[${ids.sorted().joinToString { json(it) }}]}", clock())
+        val payload = JsonObject(mapOf("tag_ids" to JsonArray(ids.sorted().map(::JsonPrimitive))))
+        capture("task_tag_links", taskId.value, "upsert", payload, clock())
     }
 
-    private fun capture(type: String, id: String, op: String, payload: String, now: Long) {
+    private fun capture(type: String, id: String, op: String, payload: JsonObject, now: Long) {
         db.run("UPDATE TaskTagState SET revision=revision+1 WHERE id=1")
         execute("INSERT INTO TaskTagOutbox(event_id,entity_type,entity_id,operation,payload,created_at) VALUES(?,?,?,?,?,?)") {
-            bindText(1, idGenerator()); bindText(2, type); bindText(3, id); bindText(4, op); bindText(5, payload); bindLong(6, now)
+            bindText(1, idGenerator()); bindText(2, type); bindText(3, id); bindText(4, op)
+            bindText(5, payload.toString()); bindLong(6, now)
         }
     }
 
@@ -117,7 +122,5 @@ class TaskTagRepository(
         fun cleanName(name: String): String = name.trim().removePrefix("#").trim().replace(Regex("\\s+"), " ").also {
             require(it.isNotEmpty() && it.length <= 80 && it.none { c -> c.isISOControl() }) { "Tag name must contain 1–80 characters" }
         }
-
-        private fun json(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
     }
 }

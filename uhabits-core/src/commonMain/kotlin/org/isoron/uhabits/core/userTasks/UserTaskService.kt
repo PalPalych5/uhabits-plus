@@ -2,10 +2,17 @@
 
 package org.isoron.uhabits.core.userTasks
 
+import org.isoron.platform.io.Database
 import org.isoron.uhabits.core.containers.ContainerId
 import org.isoron.uhabits.core.userTasks.due.TaskDue
 
 interface UserTaskService {
+    /**
+     * Runs mutations through the supplied service for the duration of one transaction.
+     * The database must own both the task repository and sync outbox and support rollback.
+     */
+    fun <T> runAtomic(database: Database, mutate: (UserTaskService) -> T): T
+
     fun createTask(
         title: String,
         description: String = "",

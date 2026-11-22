@@ -20,6 +20,7 @@ package org.isoron.uhabits.core.models.sqlite
 
 import me.tatarka.inject.annotations.Inject
 import org.isoron.platform.Synchronized
+import org.isoron.platform.io.runInTransaction
 import org.isoron.platform.time.LocalDate
 import org.isoron.uhabits.core.containers.facade.HabitOrganizationFacade
 import org.isoron.uhabits.core.containers.facade.OrganizationAuthorityMode
@@ -300,16 +301,7 @@ class SQLiteHabitList(private val modelFactory: ModelFactory) : HabitList() {
         list.update(habits)
         for (h in habits) {
             val scope = h.uuid?.let { setOf(org.isoron.uhabits.core.containers.HabitRef(it)) }
-            val updateBlock = {
-                val data = copyFrom(h)
-                data.updatedAt = syncManager.now()
-                data.deletedAt = null
-                repository.update(data)
-                extensionRepository.upsert(h.toExtensionData())
-                val habitUuid = h.uuid ?: "habit-${h.id}"
-                goalRepository.replaceAll(h.id!!, h.normalizedGoalHistory().map { it.toGoalData(h.id!!, habitUuid) }, data.updatedAt)
-                h.globalStatisticsStartDate = globalStatisticsStartDate
-            }
+            val updateBlock = { writeHabit(h, syncManager.now()) }
             if (scope != null) {
                 org.isoron.uhabits.core.models.projection.EffectiveReadRevision.withMutationScope(scope, updateBlock)
             } else {
@@ -317,6 +309,38 @@ class SQLiteHabitList(private val modelFactory: ModelFactory) : HabitList() {
             }
         }
         observable.notifyListeners()
+    }
+
+    private fun writeHabit(habit: Habit, updatedAt: Long) {
+        val data = copyFrom(habit)
+        data.updatedAt = updatedAt
+        data.deletedAt = null
+        repository.update(data)
+        extensionRepository.upsert(habit.toExtensionData())
+        val id = requireNotNull(habit.id)
+        val uuid = habit.uuid ?: "habit-${habit.id}"
+        goalRepository.replaceAll(id, habit.normalizedGoalHistory().map { it.toGoalData(id, uuid) }, updatedAt)
+        habit.globalStatisticsStartDate = globalStatisticsStartDate
+    }
+
+    @Synchronized
+    internal fun updateGoal(habit: Habit, replacement: Habit, effectiveDate: LocalDate) {
+        val id = requireNotNull(habit.id)
+        val uuid = requireNotNull(habit.uuid)
+        val updatedAt = syncManager.now()
+        val retained = replacement.normalizedGoalHistory().map { it.effectiveDate.unixTime }.toSet()
+        org.isoron.uhabits.core.models.projection.EffectiveReadRevision.withMutationScope(
+            setOf(org.isoron.uhabits.core.containers.HabitRef(uuid))
+        ) {
+            sqlModelFactory.database.runInTransaction {
+                val removed = goalRepository.findAllByHabitId(id).filter { it.effectiveTimestamp !in retained }
+                writeHabit(replacement, updatedAt)
+                removed.forEach { syncManager.enqueueGoalChange(uuid, it, deleted = true, updatedAt = updatedAt) }
+                val newGoal = requireNotNull(goalRepository.findByHabitAndTimestamp(id, effectiveDate.unixTime))
+                syncManager.enqueueGoalChange(uuid, newGoal, deleted = false, updatedAt = updatedAt)
+            }
+        }
+        habit.copyFrom(replacement)
     }
 
     override fun onEntriesChanged() {
@@ -422,7 +446,7 @@ class SQLiteHabitList(private val modelFactory: ModelFactory) : HabitList() {
             habit.targetValue = data.targetValue
             habit.unit = data.unit
             habit.position = data.position
-            habit.uuid = data.uuid
+            habit.uuid = data.uuid ?: habit.uuid ?: @OptIn(kotlin.uuid.ExperimentalUuidApi::class) kotlin.uuid.Uuid.random().toHexString()
             if (data.reminderHour != null && data.reminderMin != null) {
                 habit.reminder = Reminder(
                     data.reminderHour!!,

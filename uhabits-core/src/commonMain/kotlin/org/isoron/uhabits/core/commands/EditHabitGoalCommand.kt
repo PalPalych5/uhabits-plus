@@ -41,19 +41,17 @@ data class EditHabitGoalCommand(
             }
         }
 
-        habit.copyFrom(modified)
-        habit.goalHistory = newHistory.sortedBy { it.effectiveDate }.toMutableList()
-        val habitUuid = habit.uuid
-        if (habitUuid != null) {
-            org.isoron.uhabits.core.models.projection.EffectiveReadRevision.withMutationScope(setOf(org.isoron.uhabits.core.containers.HabitRef(habitUuid))) {
-                habitList.update(habit)
-            }
+        val replacement = modified.copy(id = habitId, goalHistory = newHistory.sortedBy { it.effectiveDate }.toMutableList())
+        val sqlList = habitList as? SQLiteHabitList
+        if (sqlList != null && habit.uuid != null) {
+            sqlList.updateGoal(habit, replacement, effectiveDate)
+            runCatching { sqlList.syncManager.onQueueAppended?.invoke() }
         } else {
+            habit.copyFrom(replacement)
             habitList.update(habit)
         }
         habit.recompute()
         habit.observable.notifyListeners()
         habitList.resort()
-        (habitList as? SQLiteHabitList)?.syncManager?.enqueueGoalChange(habit, effectiveDate)
     }
 }

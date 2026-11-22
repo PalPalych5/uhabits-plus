@@ -25,63 +25,50 @@ class OrganizationServiceImpl(
         }
         val trimmedName = nameValidation.getOrThrow()
 
-        val currentState = store.readState()
-        if (request.expectedRevision != null && request.expectedRevision != currentState.currentRevision) {
-            return OrganizationResult.Failure(
-                OrganizationError.StaleRevision(request.expectedRevision, currentState.currentRevision)
-            )
-        }
-
         val canonicalPayload = TreePolicy.payloadForCreate(request)
-
-        if (request.opUuid != null) {
-            val existingChange = store.getChangeByOpUuid(request.opUuid)
-            if (existingChange != null) {
-                return if (existingChange.commandPayload == canonicalPayload) {
-                    val existing = if (request.explicitId != null) {
-                        containerQueries.find(request.explicitId, includeDeleted = true)
-                    } else {
-                        store.getAllContainers(includeDeleted = true).firstOrNull { it.revision == existingChange.revision }
-                    }
-                    if (existing != null) {
-                        OrganizationResult.Success(existing)
-                    } else {
-                        OrganizationResult.Failure(OrganizationError.StorageError("Idempotent container not found"))
-                    }
+        return executeMutation(
+            request.expectedRevision, request.opUuid, canonicalPayload,
+            replay = { tx, change ->
+                val existing = if (request.explicitId != null) {
+                    tx.getContainer(request.explicitId, includeDeleted = true)
                 } else {
-                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(request.opUuid))
+                    // The new container precedes every sibling shifted by this creation.
+                    tx.getAllContainers(includeDeleted = true)
+                        .mapNotNull { container ->
+                            tx.getContainerHistoryAtRevision(container.id, change.revision)
+                                ?.takeIf { it.revision == change.revision && it.parentId == request.parentId }
+                                ?.let { container to it.siblingOrder }
+                        }
+                        .minByOrNull { it.second }?.first
                 }
-            }
-        }
-
-        val targetId = request.explicitId ?: ContainerId(idGenerator.nextId())
-
-        return unitOfWork.executeInTransaction { tx ->
+                if (existing != null) OrganizationResult.Success(existing)
+                else OrganizationResult.Failure(OrganizationError.StorageError("Idempotent container not found"))
+            },
+        ) { tx, newRevision ->
+            val targetId = request.explicitId ?: ContainerId(idGenerator.nextId())
             if (request.parentId != null) {
                 val parent = tx.getContainer(request.parentId)
-                    ?: return@executeInTransaction OrganizationResult.Failure(
+                    ?: return@executeMutation OrganizationResult.Failure(
                         OrganizationError.ContainerNotFound(request.parentId)
                     )
                 if (parent.deletedAt != null) {
-                    return@executeInTransaction OrganizationResult.Failure(
+                    return@executeMutation OrganizationResult.Failure(
                         OrganizationError.TargetParentDeleted(request.parentId)
                     )
                 }
                 if (TreePolicy.isEffectivelyArchived(request.parentId) { tx.getContainer(it) }) {
-                    return@executeInTransaction OrganizationResult.Failure(
+                    return@executeMutation OrganizationResult.Failure(
                         OrganizationError.TargetParentArchived(request.parentId)
                     )
                 }
             }
 
             val nowMillis = clock.nowMillis()
-            val newRevision = OrganizationRevision(tx.readState().currentRevision.value + 1)
-            val effectiveOpUuid = request.opUuid ?: idGenerator.nextId()
 
             tx.recordChange(
                 OrganizationChangeRecord(
                     revision = newRevision,
-                    opUuid = effectiveOpUuid,
+                    opUuid = request.opUuid ?: idGenerator.nextId(),
                     recordedAt = nowMillis,
                     operationType = "CREATE_CONTAINER",
                     origin = "USER_CHANGE",
@@ -144,50 +131,32 @@ class OrganizationServiceImpl(
         }
         val trimmedName = nameValidation.getOrThrow()
 
-        val currentState = store.readState()
-        if (request.expectedRevision != currentState.currentRevision) {
-            return OrganizationResult.Failure(
-                OrganizationError.StaleRevision(request.expectedRevision, currentState.currentRevision)
-            )
-        }
-
         val canonicalPayload = TreePolicy.payloadForEdit(request)
-        if (request.opUuid != null) {
-            val existingChange = store.getChangeByOpUuid(request.opUuid)
-            if (existingChange != null) {
-                return if (existingChange.commandPayload == canonicalPayload) {
-                    val existing = containerQueries.find(request.id)
-                    if (existing != null) {
-                        OrganizationResult.Success(existing)
-                    } else {
-                        OrganizationResult.Failure(OrganizationError.ContainerNotFound(request.id))
-                    }
-                } else {
-                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(request.opUuid))
-                }
-            }
-        }
-
-        return unitOfWork.executeInTransaction { tx ->
+        return executeMutation(
+            request.expectedRevision, request.opUuid, canonicalPayload,
+            replay = { tx, _ ->
+                val existing = tx.getContainer(request.id)
+                if (existing != null) OrganizationResult.Success(existing)
+                else OrganizationResult.Failure(OrganizationError.ContainerNotFound(request.id))
+            },
+        ) { tx, newRevision ->
             val existing = tx.getContainer(request.id)
-                ?: return@executeInTransaction OrganizationResult.Failure(
+                ?: return@executeMutation OrganizationResult.Failure(
                     OrganizationError.ContainerNotFound(request.id)
                 )
 
             if (existing.deletedAt != null) {
-                return@executeInTransaction OrganizationResult.Failure(
+                return@executeMutation OrganizationResult.Failure(
                     OrganizationError.ContainerAlreadyDeleted(request.id)
                 )
             }
 
             val nowMillis = clock.nowMillis()
-            val newRevision = OrganizationRevision(tx.readState().currentRevision.value + 1)
-            val effectiveOpUuid = request.opUuid ?: idGenerator.nextId()
 
             tx.recordChange(
                 OrganizationChangeRecord(
                     revision = newRevision,
-                    opUuid = effectiveOpUuid,
+                    opUuid = request.opUuid ?: idGenerator.nextId(),
                     recordedAt = nowMillis,
                     operationType = "EDIT_CONTAINER",
                     origin = "USER_CHANGE",
@@ -216,26 +185,11 @@ class OrganizationServiceImpl(
     // ========================================================================
 
     override fun move(request: MoveContainer): OrganizationResult<Unit> {
-        val currentState = store.readState()
-        if (request.expectedRevision != currentState.currentRevision) {
-            return OrganizationResult.Failure(
-                OrganizationError.StaleRevision(request.expectedRevision, currentState.currentRevision)
-            )
-        }
-
         val canonicalPayload = TreePolicy.payloadForMove(request)
-        if (request.opUuid != null) {
-            val existingChange = store.getChangeByOpUuid(request.opUuid)
-            if (existingChange != null) {
-                return if (existingChange.commandPayload == canonicalPayload) {
-                    OrganizationResult.Success(Unit)
-                } else {
-                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(request.opUuid))
-                }
-            }
-        }
-
-        return unitOfWork.executeInTransaction { tx ->
+        return executeMutation(
+            request.expectedRevision, request.opUuid, canonicalPayload,
+            replay = { _, _ -> OrganizationResult.Success(Unit) },
+        ) { tx, newRevision ->
             val moveError = TreePolicy.validateMove(
                 id = request.id,
                 newParentId = request.newParentId,
@@ -243,19 +197,17 @@ class OrganizationServiceImpl(
                 getChildren = { pid -> tx.getAllContainers().filter { it.parentId == pid && it.deletedAt == null } },
             )
             if (moveError != null) {
-                return@executeInTransaction OrganizationResult.Failure(moveError)
+                return@executeMutation OrganizationResult.Failure(moveError)
             }
 
             val node = tx.getContainer(request.id)!!
             val oldParentId = node.parentId
             val nowMillis = clock.nowMillis()
-            val newRevision = OrganizationRevision(tx.readState().currentRevision.value + 1)
-            val effectiveOpUuid = request.opUuid ?: idGenerator.nextId()
 
             tx.recordChange(
                 OrganizationChangeRecord(
                     revision = newRevision,
-                    opUuid = effectiveOpUuid,
+                    opUuid = request.opUuid ?: idGenerator.nextId(),
                     recordedAt = nowMillis,
                     operationType = "MOVE_CONTAINER",
                     origin = "USER_CHANGE",
@@ -336,26 +288,11 @@ class OrganizationServiceImpl(
     // ========================================================================
 
     override fun reorder(request: ReorderContainers): OrganizationResult<Unit> {
-        val currentState = store.readState()
-        if (request.expectedRevision != currentState.currentRevision) {
-            return OrganizationResult.Failure(
-                OrganizationError.StaleRevision(request.expectedRevision, currentState.currentRevision)
-            )
-        }
-
         val canonicalPayload = TreePolicy.payloadForReorder(request)
-        if (request.opUuid != null) {
-            val existingChange = store.getChangeByOpUuid(request.opUuid)
-            if (existingChange != null) {
-                return if (existingChange.commandPayload == canonicalPayload) {
-                    OrganizationResult.Success(Unit)
-                } else {
-                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(request.opUuid))
-                }
-            }
-        }
-
-        return unitOfWork.executeInTransaction { tx ->
+        return executeMutation(
+            request.expectedRevision, request.opUuid, canonicalPayload,
+            replay = { _, _ -> OrganizationResult.Success(Unit) },
+        ) { tx, newRevision ->
             val siblings = tx.getAllContainers(includeDeleted = false)
                 .filter { it.parentId == request.parentId }
 
@@ -363,7 +300,7 @@ class OrganizationServiceImpl(
             val requestedIds = request.orderedIds.toSet()
 
             if (request.orderedIds.size != siblings.size || siblingIds != requestedIds) {
-                return@executeInTransaction OrganizationResult.Failure(
+                return@executeMutation OrganizationResult.Failure(
                     OrganizationError.InvalidReorderList(
                         "Ordered IDs must exactly match existing active sibling containers"
                     )
@@ -371,13 +308,11 @@ class OrganizationServiceImpl(
             }
 
             val nowMillis = clock.nowMillis()
-            val newRevision = OrganizationRevision(tx.readState().currentRevision.value + 1)
-            val effectiveOpUuid = request.opUuid ?: idGenerator.nextId()
 
             tx.recordChange(
                 OrganizationChangeRecord(
                     revision = newRevision,
-                    opUuid = effectiveOpUuid,
+                    opUuid = request.opUuid ?: idGenerator.nextId(),
                     recordedAt = nowMillis,
                     operationType = "REORDER_CONTAINERS",
                     origin = "USER_CHANGE",
@@ -412,51 +347,34 @@ class OrganizationServiceImpl(
             return OrganizationResult.Failure(OrganizationError.HabitNotFound(request.habit))
         }
 
-        val currentState = store.readState()
-        if (request.expectedRevision != currentState.currentRevision) {
-            return OrganizationResult.Failure(
-                OrganizationError.StaleRevision(request.expectedRevision, currentState.currentRevision)
-            )
-        }
-
         val canonicalPayload = TreePolicy.payloadForPlaceHabit(request)
-        if (request.opUuid != null) {
-            val existingChange = store.getChangeByOpUuid(request.opUuid)
-            if (existingChange != null) {
-                return if (existingChange.commandPayload == canonicalPayload) {
-                    OrganizationResult.Success(Unit)
-                } else {
-                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(request.opUuid))
-                }
-            }
-        }
-
-        return unitOfWork.executeInTransaction { tx ->
+        return executeMutation(
+            request.expectedRevision, request.opUuid, canonicalPayload,
+            replay = { _, _ -> OrganizationResult.Success(Unit) },
+        ) { tx, newRevision ->
             if (request.targetContainerId != null) {
                 val targetContainer = tx.getContainer(request.targetContainerId)
-                    ?: return@executeInTransaction OrganizationResult.Failure(
+                    ?: return@executeMutation OrganizationResult.Failure(
                         OrganizationError.ContainerNotFound(request.targetContainerId)
                     )
                 if (targetContainer.deletedAt != null) {
-                    return@executeInTransaction OrganizationResult.Failure(
+                    return@executeMutation OrganizationResult.Failure(
                         OrganizationError.TargetContainerDeleted(request.targetContainerId)
                     )
                 }
                 if (TreePolicy.isEffectivelyArchived(request.targetContainerId) { tx.getContainer(it) }) {
-                    return@executeInTransaction OrganizationResult.Failure(
+                    return@executeMutation OrganizationResult.Failure(
                         OrganizationError.TargetContainerArchived(request.targetContainerId)
                     )
                 }
             }
 
             val nowMillis = clock.nowMillis()
-            val newRevision = OrganizationRevision(tx.readState().currentRevision.value + 1)
-            val effectiveOpUuid = request.opUuid ?: idGenerator.nextId()
 
             tx.recordChange(
                 OrganizationChangeRecord(
                     revision = newRevision,
-                    opUuid = effectiveOpUuid,
+                    opUuid = request.opUuid ?: idGenerator.nextId(),
                     recordedAt = nowMillis,
                     operationType = "PLACE_HABIT",
                     origin = request.origin.name,
@@ -518,26 +436,11 @@ class OrganizationServiceImpl(
     // ========================================================================
 
     override fun reorderHabits(request: ReorderPlacedHabits): OrganizationResult<Unit> {
-        val currentState = store.readState()
-        if (request.expectedRevision != currentState.currentRevision) {
-            return OrganizationResult.Failure(
-                OrganizationError.StaleRevision(request.expectedRevision, currentState.currentRevision)
-            )
-        }
-
         val canonicalPayload = TreePolicy.payloadForReorderHabits(request)
-        if (request.opUuid != null) {
-            val existingChange = store.getChangeByOpUuid(request.opUuid)
-            if (existingChange != null) {
-                return if (existingChange.commandPayload == canonicalPayload) {
-                    OrganizationResult.Success(Unit)
-                } else {
-                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(request.opUuid))
-                }
-            }
-        }
-
-        return unitOfWork.executeInTransaction { tx ->
+        return executeMutation(
+            request.expectedRevision, request.opUuid, canonicalPayload,
+            replay = { _, _ -> OrganizationResult.Success(Unit) },
+        ) { tx, newRevision ->
             val currentPlacements = tx.getAllHabitPlacements()
                 .filter { it.containerId == request.containerId }
 
@@ -545,7 +448,7 @@ class OrganizationServiceImpl(
             val requestedHabits = request.orderedHabits.toSet()
 
             if (request.orderedHabits.size != currentPlacements.size || currentHabits != requestedHabits) {
-                return@executeInTransaction OrganizationResult.Failure(
+                return@executeMutation OrganizationResult.Failure(
                     OrganizationError.InvalidReorderList(
                         "Ordered habits must exactly match current placed habits in container"
                     )
@@ -553,13 +456,11 @@ class OrganizationServiceImpl(
             }
 
             val nowMillis = clock.nowMillis()
-            val newRevision = OrganizationRevision(tx.readState().currentRevision.value + 1)
-            val effectiveOpUuid = request.opUuid ?: idGenerator.nextId()
 
             tx.recordChange(
                 OrganizationChangeRecord(
                     revision = newRevision,
-                    opUuid = effectiveOpUuid,
+                    opUuid = request.opUuid ?: idGenerator.nextId(),
                     recordedAt = nowMillis,
                     operationType = "REORDER_HABITS",
                     origin = "USER_CHANGE",
@@ -596,45 +497,28 @@ class OrganizationServiceImpl(
         expectedRevision: OrganizationRevision,
         opUuid: String?,
     ): OrganizationResult<Unit> {
-        val currentState = store.readState()
-        if (expectedRevision != currentState.currentRevision) {
-            return OrganizationResult.Failure(
-                OrganizationError.StaleRevision(expectedRevision, currentState.currentRevision)
-            )
-        }
-
         val canonicalPayload = TreePolicy.payloadForArchive(id)
-        if (opUuid != null) {
-            val existingChange = store.getChangeByOpUuid(opUuid)
-            if (existingChange != null) {
-                return if (existingChange.commandPayload == canonicalPayload) {
-                    OrganizationResult.Success(Unit)
-                } else {
-                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(opUuid))
-                }
-            }
-        }
-
-        return unitOfWork.executeInTransaction { tx ->
+        return executeMutation(
+            expectedRevision, opUuid, canonicalPayload,
+            replay = { _, _ -> OrganizationResult.Success(Unit) },
+        ) { tx, newRevision ->
             val existing = tx.getContainer(id)
-                ?: return@executeInTransaction OrganizationResult.Failure(
+                ?: return@executeMutation OrganizationResult.Failure(
                     OrganizationError.ContainerNotFound(id)
                 )
 
             if (existing.deletedAt != null) {
-                return@executeInTransaction OrganizationResult.Failure(
+                return@executeMutation OrganizationResult.Failure(
                     OrganizationError.ContainerAlreadyDeleted(id)
                 )
             }
 
             val nowMillis = clock.nowMillis()
-            val newRevision = OrganizationRevision(tx.readState().currentRevision.value + 1)
-            val effectiveOpUuid = opUuid ?: idGenerator.nextId()
 
             tx.recordChange(
                 OrganizationChangeRecord(
                     revision = newRevision,
-                    opUuid = effectiveOpUuid,
+                    opUuid = opUuid ?: idGenerator.nextId(),
                     recordedAt = nowMillis,
                     operationType = "ARCHIVE_CONTAINER",
                     origin = "USER_CHANGE",
@@ -664,45 +548,28 @@ class OrganizationServiceImpl(
         expectedRevision: OrganizationRevision,
         opUuid: String?,
     ): OrganizationResult<Unit> {
-        val currentState = store.readState()
-        if (expectedRevision != currentState.currentRevision) {
-            return OrganizationResult.Failure(
-                OrganizationError.StaleRevision(expectedRevision, currentState.currentRevision)
-            )
-        }
-
         val canonicalPayload = TreePolicy.payloadForUnarchive(id)
-        if (opUuid != null) {
-            val existingChange = store.getChangeByOpUuid(opUuid)
-            if (existingChange != null) {
-                return if (existingChange.commandPayload == canonicalPayload) {
-                    OrganizationResult.Success(Unit)
-                } else {
-                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(opUuid))
-                }
-            }
-        }
-
-        return unitOfWork.executeInTransaction { tx ->
+        return executeMutation(
+            expectedRevision, opUuid, canonicalPayload,
+            replay = { _, _ -> OrganizationResult.Success(Unit) },
+        ) { tx, newRevision ->
             val existing = tx.getContainer(id)
-                ?: return@executeInTransaction OrganizationResult.Failure(
+                ?: return@executeMutation OrganizationResult.Failure(
                     OrganizationError.ContainerNotFound(id)
                 )
 
             if (existing.deletedAt != null) {
-                return@executeInTransaction OrganizationResult.Failure(
+                return@executeMutation OrganizationResult.Failure(
                     OrganizationError.ContainerAlreadyDeleted(id)
                 )
             }
 
             val nowMillis = clock.nowMillis()
-            val newRevision = OrganizationRevision(tx.readState().currentRevision.value + 1)
-            val effectiveOpUuid = opUuid ?: idGenerator.nextId()
 
             tx.recordChange(
                 OrganizationChangeRecord(
                     revision = newRevision,
-                    opUuid = effectiveOpUuid,
+                    opUuid = opUuid ?: idGenerator.nextId(),
                     recordedAt = nowMillis,
                     operationType = "UNARCHIVE_CONTAINER",
                     origin = "USER_CHANGE",
@@ -732,26 +599,11 @@ class OrganizationServiceImpl(
         expectedRevision: OrganizationRevision,
         opUuid: String?,
     ): OrganizationResult<Unit> {
-        val currentState = store.readState()
-        if (expectedRevision != currentState.currentRevision) {
-            return OrganizationResult.Failure(
-                OrganizationError.StaleRevision(expectedRevision, currentState.currentRevision)
-            )
-        }
-
         val canonicalPayload = TreePolicy.payloadForDeleteEmpty(id)
-        if (opUuid != null) {
-            val existingChange = store.getChangeByOpUuid(opUuid)
-            if (existingChange != null) {
-                return if (existingChange.commandPayload == canonicalPayload) {
-                    OrganizationResult.Success(Unit)
-                } else {
-                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(opUuid))
-                }
-            }
-        }
-
-        return unitOfWork.executeInTransaction { tx ->
+        return executeMutation(
+            expectedRevision, opUuid, canonicalPayload,
+            replay = { _, _ -> OrganizationResult.Success(Unit) },
+        ) { tx, newRevision ->
             val deleteError = TreePolicy.validateDeleteEmpty(
                 id = id,
                 getContainer = { tx.getContainer(it) },
@@ -763,19 +615,17 @@ class OrganizationServiceImpl(
                 },
             )
             if (deleteError != null) {
-                return@executeInTransaction OrganizationResult.Failure(deleteError)
+                return@executeMutation OrganizationResult.Failure(deleteError)
             }
 
             val existing = tx.getContainer(id)!!
             val parentId = existing.parentId
             val nowMillis = clock.nowMillis()
-            val newRevision = OrganizationRevision(tx.readState().currentRevision.value + 1)
-            val effectiveOpUuid = opUuid ?: idGenerator.nextId()
 
             tx.recordChange(
                 OrganizationChangeRecord(
                     revision = newRevision,
-                    opUuid = effectiveOpUuid,
+                    opUuid = opUuid ?: idGenerator.nextId(),
                     recordedAt = nowMillis,
                     operationType = "DELETE_EMPTY_CONTAINER",
                     origin = "USER_CHANGE",
@@ -812,5 +662,33 @@ class OrganizationServiceImpl(
 
             OrganizationResult.Success(Unit)
         }
+    }
+
+    private fun <T> executeMutation(
+        expectedRevision: OrganizationRevision?,
+        opUuid: String?,
+        payload: String,
+        replay: (OrganizationTransaction, OrganizationChangeRecord) -> OrganizationResult<T>,
+        mutate: (OrganizationTransaction, OrganizationRevision) -> OrganizationResult<T>,
+    ): OrganizationResult<T> {
+        // Read-only preflight outcomes must not roll back a caller's outer transaction.
+        var preflight: OrganizationResult<T>? = null
+        return unitOfWork.executeInTransaction { tx ->
+            val revision = tx.readState().currentRevision
+            if (expectedRevision != null && expectedRevision != revision) {
+                preflight = OrganizationResult.Failure(OrganizationError.StaleRevision(expectedRevision, revision))
+                return@executeInTransaction null
+            }
+            val existing = opUuid?.let(tx::getChangeByOpUuid)
+            if (existing != null) {
+                preflight = if (existing.commandPayload == payload) {
+                    replay(tx, existing)
+                } else {
+                    OrganizationResult.Failure(OrganizationError.OperationPayloadMismatch(existing.opUuid))
+                }
+                return@executeInTransaction null
+            }
+            mutate(tx, OrganizationRevision(revision.value + 1))
+        } ?: checkNotNull(preflight)
     }
 }

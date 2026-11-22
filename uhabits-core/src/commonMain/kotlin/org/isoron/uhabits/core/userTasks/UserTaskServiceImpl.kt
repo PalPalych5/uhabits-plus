@@ -2,7 +2,10 @@
 
 package org.isoron.uhabits.core.userTasks
 
+import org.isoron.platform.io.Database
+import org.isoron.platform.io.runInTransaction
 import org.isoron.uhabits.core.containers.ContainerId
+import org.isoron.uhabits.core.sync.SyncManager
 import org.isoron.uhabits.core.userTasks.due.TaskDue
 
 class InvalidLegacyPlanException(cause: IllegalArgumentException) :
@@ -12,8 +15,21 @@ class UserTaskServiceImpl(
     private val repository: UserTaskRepository,
     private val clock: () -> Long = { 0L },
     private val idGenerator: () -> String = { "" },
-    private val syncManager: org.isoron.uhabits.core.sync.SyncManager? = null,
+    private val syncManager: SyncManager? = null,
+    private val notifyQueueAppended: () -> Unit = { syncManager?.onQueueAppended?.invoke() },
 ) : UserTaskService {
+
+    override fun <T> runAtomic(database: Database, mutate: (UserTaskService) -> T): T {
+        // This operation owns the outer transaction so its observer can see committed rows.
+        check(!database.inTransaction())
+        var queued = false
+        val scopedService = UserTaskServiceImpl(repository, clock, idGenerator, syncManager) {
+            queued = true
+        }
+        val result = database.runInTransaction { mutate(scopedService) }
+        if (queued) notifyQueueAppended()
+        return result
+    }
 
     override fun createTask(
         title: String,
@@ -69,7 +85,7 @@ class UserTaskServiceImpl(
         )
 
         repository.save(task)
-        syncManager?.enqueueUserTask(task, "upsert")
+        syncManager?.enqueueUserTask(task, "upsert", notifyQueueAppended)
         return task
     }
 
@@ -175,7 +191,7 @@ class UserTaskServiceImpl(
         )
 
         repository.save(updated)
-        syncManager?.enqueueUserTask(updated, "upsert")
+        syncManager?.enqueueUserTask(updated, "upsert", notifyQueueAppended)
         return updated
     }
 
@@ -196,7 +212,7 @@ class UserTaskServiceImpl(
             updatedAt = now,
         )
         repository.save(updated)
-        syncManager?.enqueueUserTask(updated, "upsert")
+        syncManager?.enqueueUserTask(updated, "upsert", notifyQueueAppended)
         return updated
     }
 
@@ -214,7 +230,7 @@ class UserTaskServiceImpl(
             updatedAt = now,
         )
         repository.save(updated)
-        syncManager?.enqueueUserTask(updated, "upsert")
+        syncManager?.enqueueUserTask(updated, "upsert", notifyQueueAppended)
         return updated
     }
 
@@ -243,7 +259,7 @@ class UserTaskServiceImpl(
             existing.copy(legacyPlanReviewPending = false, updatedAt = now)
         }
         repository.save(updated)
-        syncManager?.enqueueUserTask(updated, "upsert")
+        syncManager?.enqueueUserTask(updated, "upsert", notifyQueueAppended)
         return updated
     }
 
@@ -257,7 +273,7 @@ class UserTaskServiceImpl(
         val now = maxOf(clock(), current.updatedAt + 1L)
         val restored = previousState.copy(updatedAt = now)
         repository.save(restored)
-        syncManager?.enqueueUserTask(restored, "upsert")
+        syncManager?.enqueueUserTask(restored, "upsert", notifyQueueAppended)
         return restored
     }
 
@@ -270,7 +286,7 @@ class UserTaskServiceImpl(
         }
         val now = maxOf(clock(), (repository.getById(id)?.updatedAt ?: Long.MIN_VALUE) + 1L)
         repository.delete(id)
-        syncManager?.enqueueUserTaskDelete(id.value, now)
+        syncManager?.enqueueUserTaskDelete(id.value, now, notifyQueueAppended)
     }
 
     override fun reorderTasks(orderedIds: List<TaskId>) {
@@ -290,7 +306,7 @@ class UserTaskServiceImpl(
             repository.saveAll(toUpdate)
             if (syncManager != null) {
                 for (updated in toUpdate) {
-                    syncManager.enqueueUserTask(updated, "upsert")
+                    syncManager.enqueueUserTask(updated, "upsert", notifyQueueAppended)
                 }
             }
         }

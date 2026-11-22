@@ -144,28 +144,21 @@ class SQLiteEntryList(
         }
     }
 
-    fun addWithDelta(date: LocalDate, deltaValue: Int, resultingValue: Int, notes: String) {
-        val habitId = habitId ?: throw IllegalStateException("habitId must be set")
-        val scope = habitUuid?.let { setOf(org.isoron.uhabits.core.containers.HabitRef(it)) }
-        val deltaAction = {
-            repository.upsert(
-                EntryData(
-                    habitId = habitId,
-                    uuid = entryUuid(date),
-                    timestamp = date.unixTime,
-                    value = resultingValue,
-                    notes = notes,
-                    updatedAt = syncManager.now(),
-                    deletedAt = null
-                )
+    internal fun readStoredValue(date: LocalDate): Int =
+        repository.findActiveValue(requireNotNull(habitId), date.unixTime) ?: Entry.UNKNOWN
+
+    internal fun writeDeltaValue(date: LocalDate, resultingValue: Int, notes: String) {
+        repository.upsert(
+            EntryData(
+                habitId = requireNotNull(habitId),
+                uuid = entryUuid(date),
+                timestamp = date.unixTime,
+                value = resultingValue,
+                notes = notes,
+                updatedAt = syncManager.now(),
+                deletedAt = null
             )
-        }
-        if (scope != null) {
-            org.isoron.uhabits.core.models.projection.EffectiveReadRevision.withMutationScope(scope, deltaAction)
-        } else {
-            deltaAction()
-        }
-        super.add(Entry(date, resultingValue, notes))
+        )
     }
 
     private fun entryUuid(date: LocalDate): String {

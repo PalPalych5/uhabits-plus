@@ -5,6 +5,7 @@ import org.isoron.platform.io.Database
 import org.isoron.platform.io.StepResult
 import org.isoron.platform.io.queryInt
 import org.isoron.platform.io.queryLong
+import org.isoron.platform.io.querySingle
 import org.isoron.platform.io.run
 import org.isoron.platform.io.PreparedStatement
 import org.isoron.uhabits.core.commands.HabitEditTrace
@@ -74,6 +75,12 @@ class EntryRepository(private val db: Database) {
                FROM Repetitions WHERE uuid = ? LIMIT 1"""
         )
     }
+
+    internal fun findActiveValue(habitId: Long, timestamp: Long): Int? =
+        db.querySingle(
+            "SELECT value FROM Repetitions WHERE habit = ? AND timestamp = ? AND deleted_at IS NULL",
+            habitId.toString(), timestamp.toString()
+        ) { it.getInt(0) }
 
     @Synchronized
     fun findAllByHabitId(habitId: Long): List<EntryData> {
