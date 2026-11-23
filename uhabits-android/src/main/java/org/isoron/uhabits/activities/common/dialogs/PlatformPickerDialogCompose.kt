@@ -5,6 +5,7 @@ package org.isoron.uhabits.activities.common.dialogs
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.appcompat.app.AlertDialog
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -150,6 +152,8 @@ internal fun AlertDialog.showPlatformTimePicker(
     window?.apply {
         setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
         decorView.setPadding(0, 0, 0, 0)
+        // AlertDialog sees no text editor when the picker first opens on the clock dial.
+        clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
         setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 }
@@ -183,6 +187,16 @@ private fun PlatformTimePickerContent(
         }
         val toggleId = picker.resources.getIdentifier("toggle_mode", "id", "android")
         val toggleBtn = if (toggleId != 0) picker.findViewById<View>(toggleId) else null
+        val dialId = picker.resources.getIdentifier("radial_picker", "id", "android")
+        val dial = if (dialId != 0) picker.findViewById<View>(dialId) else null
+        dial?.setOnTouchListener { view, event ->
+            // Let the platform dial handle the whole gesture while keeping the rest of the dialog scrollable.
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> view.parent?.requestDisallowInterceptTouchEvent(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
         toggleBtn?.setOnClickListener {
             val curH = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) picker.hour else picker.currentHour
             val curM = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) picker.minute else picker.currentMinute
@@ -191,6 +205,7 @@ private fun PlatformTimePickerContent(
             isKeyboardMode = true
         }
         onDispose {
+            dial?.setOnTouchListener(null)
             picker.setOnTimeChangedListener(null)
         }
     }
@@ -249,9 +264,7 @@ private fun PlatformTimePickerContent(
                 }
                 PickerAction(stringResource(android.R.string.cancel), Color(palette.onSurfaceVariant), actionHeight, onCancel)
                 PickerAction(positiveText, Color(positiveColor), actionHeight) {
-                    val curH = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) picker.hour else picker.currentHour
-                    val curM = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) picker.minute else picker.currentMinute
-                    onConfirm(curH, curM)
+                    onConfirm(selectedHour, selectedMinute)
                 }
             }
         } else {
@@ -278,12 +291,15 @@ private fun PlatformTimePickerContent(
                         .clip(RoundedCornerShape(8.dp))
                         .semantics { contentDescription = "switch_to_clock_dial" }
                         .clickable(role = Role.Button) {
+                            // Setting the hour fires a listener with the dial's old minute.
+                            val hour = selectedHour
+                            val minute = selectedMinute
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                                picker.hour = selectedHour
-                                picker.minute = selectedMinute
+                                picker.hour = hour
+                                picker.minute = minute
                             } else {
-                                picker.currentHour = selectedHour
-                                picker.currentMinute = selectedMinute
+                                picker.currentHour = hour
+                                picker.currentMinute = minute
                             }
                             keyboardController?.hide()
                             isKeyboardMode = false
@@ -330,10 +346,10 @@ private fun ComposeTimeInputLayout(
     onTimeChange: (hour: Int, minute: Int) -> Unit
 ) {
     val displayHour = TimeInputHelper.toDisplayHour(selectedHour, is24Hour)
-    var isPm by remember(selectedHour, is24Hour) { mutableStateOf(selectedHour >= 12) }
+    val isPm = selectedHour >= 12
 
-    var hourStr by remember(displayHour) { mutableStateOf("%02d".format(displayHour)) }
-    var minStr by remember(selectedMinute) { mutableStateOf("%02d".format(selectedMinute)) }
+    var hourStr by rememberSaveable { mutableStateOf("%02d".format(displayHour)) }
+    var minStr by rememberSaveable { mutableStateOf("%02d".format(selectedMinute)) }
 
     val hourFocus = remember { FocusRequester() }
     val minFocus = remember { FocusRequester() }
@@ -345,7 +361,12 @@ private fun ComposeTimeInputLayout(
 
     LaunchedEffect(Unit) {
         hourFocus.requestFocus()
-        keyboardController?.show()
+    }
+    LaunchedEffect(hourFocused) {
+        if (hourFocused) {
+            withFrameNanos { }
+            keyboardController?.show()
+        }
     }
 
     Row(
@@ -369,7 +390,7 @@ private fun ComposeTimeInputLayout(
                 contentAlignment = Alignment.Center
             ) {
                 BasicTextField(
-                    value = if (hourFocused) hourStr else "%02d".format(displayHour),
+                    value = hourStr,
                     onValueChange = { newVal ->
                         val digits = newVal.filter { it.isDigit() }.take(2)
                         hourStr = digits
@@ -385,15 +406,6 @@ private fun ComposeTimeInputLayout(
                     },
                     modifier = Modifier.fillMaxWidth().focusRequester(hourFocus).onFocusChanged { state ->
                         hourFocused = state.isFocused
-                        if (!state.isFocused) {
-                            val parsed = TimeInputHelper.parseHourInput(hourStr, is24Hour)
-                            val validH = parsed?.first ?: displayHour
-                            hourStr = "%02d".format(validH)
-                            val h24 = TimeInputHelper.fromDisplayHour(validH, isPm, is24Hour)
-                            onTimeChange(h24, selectedMinute)
-                        } else {
-                            hourStr = displayHour.toString()
-                        }
                     },
                     singleLine = true,
                     textStyle = TextStyle(
@@ -446,29 +458,16 @@ private fun ComposeTimeInputLayout(
                 contentAlignment = Alignment.Center
             ) {
                 BasicTextField(
-                    value = if (minFocused) minStr else "%02d".format(selectedMinute),
+                    value = minStr,
                     onValueChange = { newVal ->
                         val digits = newVal.filter { it.isDigit() }.take(2)
                         minStr = digits
-                        val parsed = TimeInputHelper.parseMinuteInput(digits)
-                        if (parsed != null) {
-                            val (parsedM, complete) = parsed
-                            onTimeChange(selectedHour, parsedM)
-                            if (complete) {
-                                keyboardController?.hide()
-                            }
+                        TimeInputHelper.parseMinuteInput(digits)?.let { (minute, _) ->
+                            onTimeChange(selectedHour, minute)
                         }
                     },
                     modifier = Modifier.fillMaxWidth().focusRequester(minFocus).onFocusChanged { state ->
                         minFocused = state.isFocused
-                        if (!state.isFocused) {
-                            val parsed = TimeInputHelper.parseMinuteInput(minStr)
-                            val validM = parsed?.first ?: selectedMinute
-                            minStr = "%02d".format(validM)
-                            onTimeChange(selectedHour, validM)
-                        } else {
-                            minStr = selectedMinute.toString()
-                        }
                     },
                     singleLine = true,
                     textStyle = TextStyle(
@@ -509,7 +508,6 @@ private fun ComposeTimeInputLayout(
                         .fillMaxWidth()
                         .background(if (!isPm) inputSurface else Color.Transparent)
                         .clickable(role = Role.RadioButton) {
-                            isPm = false
                             val h24 = TimeInputHelper.fromDisplayHour(displayHour, false, false)
                             onTimeChange(h24, selectedMinute)
                         },
@@ -529,7 +527,6 @@ private fun ComposeTimeInputLayout(
                         .fillMaxWidth()
                         .background(if (isPm) inputSurface else Color.Transparent)
                         .clickable(role = Role.RadioButton) {
-                            isPm = true
                             val h24 = TimeInputHelper.fromDisplayHour(displayHour, true, false)
                             onTimeChange(h24, selectedMinute)
                         },

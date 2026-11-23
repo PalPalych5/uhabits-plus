@@ -5,6 +5,9 @@ package org.isoron.uhabits.qa
 import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -21,6 +24,8 @@ import org.isoron.uhabits.activities.habits.edit.EditHabitActivity
 import org.isoron.uhabits.activities.habits.show.ShowHabitActivity
 import org.isoron.uhabits.activities.main.MainActivity
 import org.isoron.uhabits.core.containers.session.DatasetCapabilities
+import org.isoron.uhabits.core.containers.session.DatasetSessionFactory
+import org.isoron.uhabits.core.containers.session.ExperimentalDatasetMetadata
 import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.Frequency
 import org.isoron.uhabits.core.models.HabitList
@@ -56,13 +61,36 @@ class HabitDetailsVisualAcceptanceTest {
         check(wifiStatus.contains("Wifi is disabled", ignoreCase = true)) { wifiStatus }
         val original = HabitsApplication.component
         check(original.habitList.size() == 0)
-        val session = original.session.copy(
+        val pickerHotfix = InstrumentationRegistry.getArguments().getString("pickerHotfix") == "true"
+        val session = if (pickerHotfix) {
+            val metadata = ExperimentalDatasetMetadata(
+                datasetId = "qa-picker-header",
+                databaseFilename = DatasetSessionFactory.EXPERIMENTAL_DB_FILENAME,
+                foundationVersion = 1,
+                sourceSnapshotSha256 = "",
+                createdAtMillis = System.currentTimeMillis()
+            )
+            DatasetSessionFactory.experimental(metadata).also {
+                File(app.filesDir, "${org.isoron.uhabits.utils.DemoDataGenerator.DISPOSABLE_MARKER}-${it.datasetId}")
+                    .writeText(it.databaseFilename)
+            }
+        } else original.session.copy(
             capabilities = DatasetCapabilities.PRODUCTION_NEXT.copy(
                 syncEnabled = false, remoteCallsAllowed = false, backgroundJobsEnabled = false
             )
         )
         instrumentation.runOnMainSync { app.rebuildComponent(session) }
         val component = HabitsApplication.component
+        if (pickerHotfix) {
+            component.db.prepareStatement("UPDATE OrganizationState SET dataset_uuid = ?, mode = 'CONTAINER_LOCAL' WHERE id = 1").let {
+                try {
+                    it.bindText(1, session.datasetId)
+                    it.step()
+                } finally {
+                    it.finalize()
+                }
+            }
+        }
         val prefs = component.preferences
         val output = File(checkNotNull(app.getExternalFilesDir(null)), "habit-details-acceptance").apply { mkdirs() }
         fun capture(name: String) {
@@ -138,6 +166,58 @@ class HabitDetailsVisualAcceptanceTest {
                     frequency = Frequency.DAILY
                 })
             }
+        }
+
+        if (pickerHotfix) {
+            val names = listOf("Прочее", "Саморазвитие", "Тело")
+            instrumentation.runOnMainSync {
+                prefs.isHabitSpheresEnabled = true
+                prefs.isShowSphereNamesEnabled = true
+                prefs.defaultPrimaryOrder = HabitList.Order.BY_SPHERE
+                val facade = component.organizationFacade
+                val groups = names.map { facade.createContainer(it).getOrThrow().id }
+                component.habitList.toList().forEachIndexed { index, item ->
+                    facade.placeHabit(checkNotNull(item.uuid), groups[index % groups.size]).getOrThrow()
+                }
+                prefs.showHabitCardBorders = true
+            }
+            val configuration = InstrumentationRegistry.getArguments().getString("hotfixConfiguration")
+            val themes = when (configuration) {
+                "picker" -> emptyList()
+                "compact" -> listOf("amoled" to true)
+                else -> listOf("light" to false, "dark" to false, "amoled" to true)
+            }
+            for ((theme, pureBlack) in themes) {
+                for (mode in listOf(Preferences.SECTION_LAYOUT_CLASSIC, Preferences.SECTION_LAYOUT_CARDS)) {
+                    instrumentation.runOnMainSync {
+                        prefs.theme = if (theme == "light") ThemeSwitcher.THEME_LIGHT else ThemeSwitcher.THEME_DARK
+                        prefs.isPureBlackEnabled = pureBlack
+                        prefs.sectionLayoutMode = mode
+                    }
+                    ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use {
+                        val missing = names.toMutableSet()
+                        repeat(30) {
+                            val visible = missing.filter { device.hasObject(By.text(it)) }
+                            visible.forEach { name -> capture("hotfix-heading-$theme-$mode-$name") }
+                            missing.removeAll(visible.toSet())
+                            if (missing.isNotEmpty()) {
+                                device.swipe(device.displayWidth / 2, device.displayHeight * 7 / 10,
+                                    device.displayWidth / 2, device.displayHeight / 2, 48)
+                                device.waitForIdle()
+                            }
+                        }
+                        check(missing.isEmpty()) { "Missing groups in $theme/$mode: $missing" }
+                    }
+                }
+            }
+            instrumentation.runOnMainSync {
+                prefs.theme = ThemeSwitcher.THEME_LIGHT
+                prefs.isPureBlackEnabled = false
+            }
+            if (configuration != "compact") {
+                checkReminderInteraction(coralHabit.name, IntentFactory().startEditActivity(app, coralHabit), ::capture)
+            }
+            return
         }
 
         for (mode in listOf(Preferences.SECTION_LAYOUT_CLASSIC, Preferences.SECTION_LAYOUT_CARDS)) {
@@ -351,5 +431,178 @@ class HabitDetailsVisualAcceptanceTest {
                 }
             }
         }
+    }
+
+    private fun checkReminderInteraction(habitName: String, editIntent: Intent, capture: (String) -> Unit) {
+        lateinit var reminder: String
+        lateinit var ok: String
+        lateinit var save: String
+        lateinit var cancel: String
+        lateinit var clear: String
+        val failures = mutableListOf<String>()
+        var saved = false
+        fun find(selector: androidx.test.uiautomator.BySelector) =
+            checkNotNull(device.wait(Until.findObject(selector), 5000)) { selector.toString() }
+        fun openReminder() {
+            repeat(5) {
+                if (!device.hasObject(By.text(reminder))) {
+                    device.swipe(device.displayWidth / 2, device.displayHeight * 8 / 10,
+                        device.displayWidth / 2, device.displayHeight * 4 / 10, 28)
+                }
+            }
+            find(By.text(reminder)).click()
+            find(By.text(ok))
+        }
+        fun dialValue(field: String) = find(By.res("android", field)).text.toInt()
+        fun dragDial(field: String, expectedMoves: Pair<Int, Int>, radiusFraction: Float = 0.38f): Pair<Int, Int> {
+            find(By.res("android", field)).click()
+            SystemClock.sleep(300)
+            val dial = find(By.res("android", "radial_picker")).visibleBounds
+            val x = dial.exactCenterX()
+            val y = dial.exactCenterY()
+            val radius = minOf(dial.width(), dial.height()) * radiusFraction
+            val downTime = SystemClock.uptimeMillis()
+            fun touch(action: Int, touchX: Float, touchY: Float) {
+                val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, touchX, touchY, 0)
+                try {
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    check(instrumentation.uiAutomation.injectInputEvent(event, true))
+                } finally {
+                    event.recycle()
+                }
+            }
+            fun sample(expected: Int): Int {
+                val value = By.res("android", field).text(Pattern.compile("0?$expected"))
+                return device.wait(Until.findObject(value), 750)?.text?.toInt() ?: dialValue(field)
+            }
+            touch(MotionEvent.ACTION_DOWN, x, y - radius)
+            try {
+                touch(MotionEvent.ACTION_MOVE, x + radius, y)
+                val first = sample(expectedMoves.first)
+                touch(MotionEvent.ACTION_MOVE, x, y + radius)
+                return first to sample(expectedMoves.second)
+            } finally {
+                touch(MotionEvent.ACTION_UP, x, y + radius)
+            }
+        }
+        fun expected(condition: Boolean, description: String) {
+            if (!condition) failures += description
+        }
+        fun imeShown() = device.executeShellCommand("dumpsys input_method").contains("mInputShown=true")
+        val focusedEditor = By.clazz("android.widget.EditText").focused(true)
+        val toggleMode = By.res("android", "toggle_mode")
+        val switchToDial = By.descContains("switch_to_clock_dial")
+
+        ActivityScenario.launch<EditHabitActivity>(editIntent).use { scenario ->
+            scenario.onActivity {
+                reminder = it.getString(R.string.reminder)
+                ok = it.getString(android.R.string.ok)
+                save = it.getString(R.string.save)
+                cancel = it.getString(android.R.string.cancel)
+                clear = it.getString(R.string.clear)
+            }
+            // A first activity can be recreated when the fixture's application locale is applied.
+            // Keep the synthetic name populated so this scenario exercises the normal Save action.
+            if (!device.hasObject(By.text(habitName))) {
+                find(By.clazz("android.widget.EditText").enabled(true)).text = habitName
+            }
+            openReminder()
+            capture("hotfix-dial-before-gestures")
+            val hours = dragDial("hours", 3 to 6)
+            val innerHours = dragDial("hours", 15 to 18, radiusFraction = 0.24f)
+            val minutes = dragDial("minutes", 15 to 30)
+            expected(hours == (3 to 6), "Hour MOVE samples were $hours; expected (3, 6)")
+            expected(innerHours == (15 to 18), "Inner hour MOVE samples were $innerHours; expected (15, 18)")
+            expected(minutes == (15 to 30), "Minute MOVE samples were $minutes; expected (15, 30)")
+            capture("hotfix-dial-after-gestures")
+
+            find(toggleMode).click()
+            val imeVisible = (0 until 12).any {
+                if (imeShown()) true else { SystemClock.sleep(200); false }
+            }
+            capture("hotfix-keyboard")
+            expected(imeVisible, "Numeric keyboard is not shown after switching modes")
+            if (imeVisible) {
+                val hour = find(focusedEditor)
+                expected(hour.text.toIntOrNull() == innerHours.second, "Clock hour did not reach keyboard field")
+                device.pressKeyCode(KeyEvent.KEYCODE_MOVE_END)
+                repeat(2) { device.pressKeyCode(KeyEvent.KEYCODE_DEL) }
+                expected(find(focusedEditor).text.isNullOrEmpty(), "Hour could not be cleared")
+                device.pressKeyCode(KeyEvent.KEYCODE_0)
+                device.pressKeyCode(KeyEvent.KEYCODE_8)
+                val minute = find(focusedEditor)
+                expected(minute.text.toIntOrNull() == minutes.second, "Clock minute did not reach keyboard field")
+                device.pressKeyCode(KeyEvent.KEYCODE_MOVE_END)
+                repeat(2) { device.pressKeyCode(KeyEvent.KEYCODE_DEL) }
+                expected(find(focusedEditor).text.isNullOrEmpty(), "Minute could not be cleared")
+                device.pressKeyCode(KeyEvent.KEYCODE_4)
+                device.pressKeyCode(KeyEvent.KEYCODE_2)
+                expected(find(focusedEditor).text == "42", "Minute edits did not remain in the field")
+                capture("hotfix-keyboard-after-edit")
+                find(switchToDial).click()
+                expected(dialValue("hours") == 8 && dialValue("minutes") == 42, "Keyboard time did not reach dial")
+                capture("hotfix-dial-after-keyboard")
+                find(By.text(ok)).click()
+                scenario.onActivity {
+                    check(it.reminderHour == 8 && it.reminderMin == 42) {
+                        "Dialog confirmation returned ${it.reminderHour}:${it.reminderMin}"
+                    }
+                }
+                val saveButton = find(By.text(save))
+                check(saveButton.isEnabled) { "Habit save is disabled" }
+                saveButton.click()
+                check(device.wait(Until.gone(By.text(save)), 10_000)) {
+                    capture("hotfix-save-still-open")
+                    "Habit editor did not close after Save"
+                }
+                saved = true
+            }
+        }
+        if (saved) {
+            val savedHabit = HabitsApplication.component.habitList.first { it.name == habitName }
+            check(savedHabit.reminder?.let { it.hour == 8 && it.minute == 42 } == true) { "Reminder was not saved" }
+            ActivityScenario.launch<EditHabitActivity>(IntentFactory().startEditActivity(app, savedHabit)).use { scenario ->
+                openReminder()
+                check(dialValue("hours") == 8 && dialValue("minutes") == 42) { "Reopened time differs from saved time" }
+                capture("hotfix-reminder-reopened")
+                dragDial("minutes", 15 to 30)
+                find(By.text(cancel)).click()
+                openReminder()
+                check(dialValue("hours") == 8 && dialValue("minutes") == 42) { "Cancel changed the reminder" }
+                find(By.text(clear)).click()
+                scenario.onActivity { check(it.reminderHour == -1 && it.reminderMin == -1) }
+
+                val twelveHourResult = java.util.concurrent.atomic.AtomicReference<Pair<Int, Int>>()
+                scenario.onActivity { activity ->
+                    CustomDialogs.showTimePickerDialog(activity, reminder, 8, 42, is24Hour = false) { hour, minute ->
+                        twelveHourResult.set(hour to minute)
+                    }
+                }
+                find(toggleMode).click()
+                find(By.text("PM")).click()
+                find(switchToDial).click()
+                check(dialValue("hours") == 8 && dialValue("minutes") == 42)
+                find(By.text(ok)).click()
+                check(twelveHourResult.get() == (20 to 42)) { "12-hour picker returned ${twelveHourResult.get()}" }
+
+                val scrollTitle = "QA TimePicker scroll"
+                scenario.onActivity { activity ->
+                    val dialog = CustomDialogs.showTimePickerDialog(activity, scrollTitle, 8, 42, is24Hour = true) { _, _ -> }
+                    dialog.window?.let { window ->
+                        val height = (300 * activity.resources.displayMetrics.density).toInt()
+                        window.setLayout(window.attributes.width, height)
+                    }
+                }
+                val titleBounds = find(By.text(scrollTitle)).visibleBounds
+                val dialBounds = find(By.res("android", "radial_picker")).visibleBounds
+                check(!device.hasObject(By.text(ok))) { "Short test window did not require scrolling" }
+                check(device.swipe(titleBounds.left + 10, dialBounds.bottom - 10,
+                    titleBounds.left + 10, titleBounds.centerY(), 30))
+                find(By.text(ok))
+                capture("hotfix-short-dialog-scrolled")
+                find(By.text(cancel)).click()
+            }
+        }
+        check(failures.isEmpty()) { failures.joinToString("\n") }
     }
 }
