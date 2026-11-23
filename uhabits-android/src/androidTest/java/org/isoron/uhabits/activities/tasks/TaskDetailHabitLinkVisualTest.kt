@@ -12,6 +12,7 @@ import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import org.isoron.uhabits.HabitsApplication
 import org.isoron.uhabits.R
@@ -20,6 +21,7 @@ import org.isoron.uhabits.activities.habits.show.ShowHabitActivity
 import org.isoron.uhabits.activities.main.MainActivity
 import org.isoron.uhabits.activities.main.MainDestination
 import org.isoron.uhabits.core.containers.HabitRef
+import org.isoron.uhabits.core.containers.IconRef
 import org.isoron.uhabits.core.contribution.sqlite.SQLiteContributionRepository
 import org.isoron.uhabits.core.focus.FocusSession
 import org.isoron.uhabits.core.focus.FocusSessionId
@@ -30,6 +32,7 @@ import org.isoron.uhabits.core.models.Habit
 import org.isoron.uhabits.core.models.HabitType
 import org.isoron.uhabits.core.models.NumericalHabitType
 import org.isoron.uhabits.core.models.PaletteColor
+import org.isoron.uhabits.core.preferences.Preferences
 import org.isoron.uhabits.core.rules.HabitTimeValueConverter
 import org.isoron.uhabits.core.ui.ThemeSwitcher
 import org.isoron.uhabits.core.userTasks.TaskId
@@ -77,8 +80,13 @@ class TaskDetailHabitLinkVisualTest {
 
         val oldTheme = component.preferences.theme
         val oldBlack = component.preferences.isPureBlackEnabled
+        val oldLayout = component.preferences.sectionLayoutMode
 
         try {
+            args.getString("sectionLayout")?.let { layout ->
+                require(layout == Preferences.SECTION_LAYOUT_CLASSIC || layout == Preferences.SECTION_LAYOUT_CARDS)
+                component.preferences.sectionLayoutMode = layout
+            }
             component.preferences.theme = if (phase.startsWith("light") || phase.startsWith("narrow")) {
                 ThemeSwitcher.THEME_LIGHT
             } else {
@@ -139,13 +147,15 @@ class TaskDetailHabitLinkVisualTest {
                     phase.startsWith("light") -> {
                         openSheet(controller, taskFocus.id)
                         assertFocusSummary("Затрачено: 1 ч 25 мин")
+                        assertUnlinkedHabit()
                         capture("01-task-focus-time")
 
-                        openHabitPicker()
+                        val picker = openHabitPicker()
                         assertPickerCancel()
-                        assertTrue("Work habit must be present in picker", device.hasObject(By.text("Глубокая работа (мин)")))
-                        assertTrue("English habit must be present in picker", device.hasObject(By.text("Английский язык (минуты)")))
-                        assertFalse("Water habit must be filtered out", device.hasObject(By.text("Выпить воды (мл)")))
+                        assertNotNull("Work habit must be present in picker", pickerOption(picker, HABIT_WORK))
+                        assertNotNull("English habit must be present in picker", pickerOption(picker, HABIT_ENGLISH))
+                        assertNull("Water habit must be filtered out", pickerOption(picker, HABIT_WATER))
+                        assertNull("Boolean habit must be filtered out", pickerOption(picker, HABIT_EXERCISE))
                         capture("03-habit-selection-dialog")
                         device.pressBack()
                         idle()
@@ -195,8 +205,7 @@ class TaskDetailHabitLinkVisualTest {
                         dismissSheet(controller)
 
                         openSheet(controller, taskInteractive.id)
-                        openHabitPicker()
-                        requireNotNull(device.wait(Until.findObject(By.text("Глубокая работа (мин)")), 5_000)).click()
+                        selectHabit(HABIT_WORK)
                         assertLinkedHabit(HABIT_WORK, false)
                         val workHabit = component.habitList.first { it.name == HABIT_WORK }
                         await {
@@ -218,13 +227,18 @@ class TaskDetailHabitLinkVisualTest {
                         assertEquals(originalBoundary, taskRepo.getById(taskInteractive.id)?.habitLinkEffectiveFrom)
                         capture("06e-task-link-after-reopen")
 
-                        openHabitPicker(changing = true)
-                        requireNotNull(device.wait(Until.findObject(By.text("Глубокая работа (мин)")), 5_000)).click()
+                        selectHabit(HABIT_WORK, changing = true)
                         assertLinkedHabit(HABIT_WORK, true)
                         assertEquals(originalBoundary, taskRepo.getById(taskInteractive.id)?.habitLinkEffectiveFrom)
 
-                        openHabitPicker(changing = true)
-                        requireNotNull(device.wait(Until.findObject(By.text("Английский язык (минуты)")), 5_000)).click()
+                        device.revealTaskDetailControl("taskDetailHabitAccrual").click()
+                        assertLinkedHabit(HABIT_WORK, false)
+                        await { taskRepo.getById(taskInteractive.id)?.habitTimeAccrualEnabled == false }
+                        dismissSheet(controller)
+                        openSheet(controller, taskInteractive.id)
+                        assertLinkedHabit(HABIT_WORK, false)
+
+                        selectHabit(HABIT_ENGLISH, changing = true)
                         assertLinkedHabit(HABIT_ENGLISH, false)
                         await {
                             val saved = taskRepo.getById(taskInteractive.id)
@@ -232,13 +246,18 @@ class TaskDetailHabitLinkVisualTest {
                                 saved.linkedHabitUuid == component.habitList.first { it.name == HABIT_ENGLISH }.uuid &&
                                 !saved.habitTimeAccrualEnabled
                         }
-                        device.revealTaskDetailControl("taskDetailHabitUnlink").click()
-                        device.revealTaskDetailControl("taskDetailHabitLink")
-                        assertFalse(device.hasObject(By.res("taskDetailLinkedHabit")))
+                        val unlink = requireNotNull(openHabitPicker(changing = true).findObject(By.res("taskDetailHabitUnlink")))
+                        assertTrue("Unlink button must display localized action", unlink.containsLabel("Отвязать"))
+                        capture("06h-unlink-in-picker")
+                        unlink.click()
+                        assertUnlinkedHabit()
                         await {
                             val task = requireNotNull(taskRepo.getById(taskInteractive.id))
                             task.linkedHabitUuid == null && !task.habitTimeAccrualEnabled && task.habitLinkEffectiveFrom == null
                         }
+                        dismissSheet(controller)
+                        openSheet(controller, taskInteractive.id)
+                        assertUnlinkedHabit()
                         dismissSheet(controller)
                         captureHabitScreens(workHabit)
                     }
@@ -248,7 +267,13 @@ class TaskDetailHabitLinkVisualTest {
                         capture("08-theme-dark-linked")
                         dismissSheet(controller)
 
+                        openSheet(controller, taskLinkedNoAccrual.id)
+                        assertLinkedHabit(HABIT_ENGLISH, false)
+                        capture("08b-theme-dark-linked-disabled")
+                        dismissSheet(controller)
+
                         openSheet(controller, taskFocus.id)
+                        assertUnlinkedHabit()
                         assertFocusSummary("Затрачено: 1 ч 25 мин")
                         capture("09-theme-dark-focus-time")
                         openHabitPicker()
@@ -263,7 +288,14 @@ class TaskDetailHabitLinkVisualTest {
                         capture("11-theme-amoled-linked")
                         dismissSheet(controller)
 
+                        openSheet(controller, taskLinkedNoAccrual.id)
+                        assertLinkedHabit(HABIT_ENGLISH, false)
+                        capture("11b-theme-amoled-linked-disabled")
+                        dismissSheet(controller)
+
                         openSheet(controller, taskFocus.id)
+                        assertUnlinkedHabit()
+                        capture("11c-theme-amoled-unlinked")
                         openHabitPicker()
                         capture("12-theme-amoled-dialog")
                         device.pressBack()
@@ -273,7 +305,8 @@ class TaskDetailHabitLinkVisualTest {
                     phase.startsWith("narrow") -> {
                         controller.onActivity { activity ->
                             val configuration = activity.resources.configuration
-                            assertTrue("Activity font scale must be >= 1.25f", configuration.fontScale >= 1.25f)
+                            val expectedFontScale = args.getString("expectedFontScale")?.toFloat() ?: 1.25f
+                            assertTrue("Activity font scale must be >= $expectedFontScale", configuration.fontScale >= expectedFontScale)
                             args.getString("expectedWidthDp")?.toInt()?.let { expected ->
                                 assertEquals("Compact viewport width in dp", expected, configuration.screenWidthDp)
                             }
@@ -283,7 +316,13 @@ class TaskDetailHabitLinkVisualTest {
                         capture("13-narrow-font13-linked")
                         dismissSheet(controller)
 
+                        openSheet(controller, taskLinkedNoAccrual.id)
+                        assertLinkedHabit(HABIT_ENGLISH, false)
+                        capture("13b-narrow-linked-disabled")
+                        dismissSheet(controller)
+
                         openSheet(controller, taskFocus.id)
+                        assertUnlinkedHabit()
                         assertFocusSummary("Затрачено: 1 ч 25 мин")
                         capture("14-narrow-font13-focus-time")
                         openHabitPicker()
@@ -298,6 +337,7 @@ class TaskDetailHabitLinkVisualTest {
             instrumentation.runOnMainSync {
                 component.preferences.theme = oldTheme
                 component.preferences.isPureBlackEnabled = oldBlack
+                component.preferences.sectionLayoutMode = oldLayout
             }
         }
     }
@@ -397,6 +437,7 @@ class TaskDetailHabitLinkVisualTest {
             }
             habitList.add(habitWork)
         }
+        component.organizationFacade.setHabitVisualIdentity(requireNotNull(habitWork.uuid), IconRef.Vector("lucide:briefcase"))
 
         var habitEnglish = habitList.firstOrNull { it.name == HABIT_ENGLISH }
         if (habitEnglish == null) {
@@ -541,15 +582,31 @@ class TaskDetailHabitLinkVisualTest {
         ))
     }
 
-    private fun openHabitPicker(changing: Boolean = false) {
+    private fun openHabitPicker(changing: Boolean = false): UiObject2 {
+        val row = device.revealTaskDetailControl("taskDetailHabitLink", Direction.UP)
         if (changing) {
-            device.revealTaskDetailControl("taskDetailLinkedHabit", Direction.UP)
-            requireNotNull(device.wait(Until.findObject(By.text("Сменить")), 5_000)).click()
+            assertTrue("Linked row must expose Edit", row.containsLabel("Изменить"))
+            (row.findObject(By.text("Изменить")) ?: row).click()
         } else {
-            device.revealTaskDetailControl("taskDetailHabitLink").click()
+            row.click()
         }
         assertTrue("Habit picker must open", device.wait(Until.hasObject(By.text("Выберите привычку")), 5_000))
+        return requireNotNull(device.wait(Until.findObject(By.res("taskDetailHabitPicker")), 5_000))
     }
+
+    private fun selectHabit(name: String, changing: Boolean = false) {
+        val option = requireNotNull(pickerOption(openHabitPicker(changing), name)) {
+            "Missing habit option: $name"
+        }
+        option.click()
+    }
+
+    private fun pickerOption(picker: UiObject2, name: String): UiObject2? =
+        picker.findObject(By.res("taskDetailHabitPickerOption").textContains(name))
+            ?: picker.findObject(By.res("taskDetailHabitPickerOption").hasDescendant(By.textContains(name)))
+
+    private fun UiObject2.containsLabel(label: String): Boolean =
+        text.orEmpty().contains(label) || hasObject(By.textContains(label))
 
     private fun assertPickerCancel() {
         assertTrue("Compose picker must show the localized Cancel action", device.wait(
@@ -559,17 +616,19 @@ class TaskDetailHabitLinkVisualTest {
     }
 
     private fun assertLinkedHabit(expected: String, accrual: Boolean) {
-        val title = device.revealTaskDetailControl("taskDetailLinkedHabit", Direction.UP)
-        assertEquals(expected, title.text)
-        device.revealTaskDetailControl("taskDetailHabitAccrualSummary")
-        val expectedSummary = if (accrual) "Учёт времени включён" else "Без начисления"
-        assertTrue("Linked habit must show accrual state", device.wait(
-            Until.hasObject(By.res("taskDetailHabitAccrualSummary").textContains(expectedSummary)),
-            5_000,
-        ))
+        val row = device.revealTaskDetailControl("taskDetailHabitLink", Direction.UP)
+        assertTrue("Expected linked habit: $expected", row.containsLabel(expected))
+        assertFalse(row.containsLabel("Учёт времени включён"))
+        assertFalse(row.containsLabel("Без начисления"))
         val toggle = device.revealTaskDetailControl("taskDetailHabitAccrual")
         assertTrue("Accrual must expose a checkable switch", toggle.isCheckable)
         assertEquals("Accrual switch state", accrual, toggle.isChecked)
+    }
+
+    private fun assertUnlinkedHabit() {
+        val row = device.revealTaskDetailControl("taskDetailHabitLink")
+        assertTrue("Unlinked row must expose Choose", row.containsLabel("Выбрать"))
+        assertFalse(device.hasObject(By.res("taskDetailHabitAccrual")))
     }
 
     private fun dismissSheet(controller: QaActivityController, tag: String = "visual-task-detail") {

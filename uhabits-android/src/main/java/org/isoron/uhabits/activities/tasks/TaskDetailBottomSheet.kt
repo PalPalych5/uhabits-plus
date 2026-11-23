@@ -18,6 +18,7 @@ import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.content.ContextCompat
@@ -35,6 +36,7 @@ import org.isoron.uhabits.activities.settings.SettingsThemePalette
 import org.isoron.uhabits.compose.UHabitComposeColors
 import org.isoron.uhabits.compose.UHabitComposeTheme
 import org.isoron.uhabits.core.containers.ContainerId
+import org.isoron.uhabits.core.containers.IconRef
 import org.isoron.uhabits.core.containers.facade.HabitOrganizationFacade
 import org.isoron.uhabits.core.userTasks.TaskId
 import org.isoron.uhabits.core.userTasks.UserTask
@@ -91,6 +93,7 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
     }
 
     private var uiState by mutableStateOf<TaskDetailUiState?>(null)
+    private var habitPickerOptions by mutableStateOf<List<TaskHabitPickerOption>?>(null)
 
     private val saveHandler = Handler(Looper.getMainLooper())
     private val pendingSave = Runnable { saveChanges() }
@@ -288,7 +291,6 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
                             onDeleteSubtask = { id -> deleteSubtask(id) },
                             onFocusClick = { startFocusSession() },
                             onHabitLinkClick = { showHabitPicker() },
-                            onHabitUnlinkClick = { unlinkHabit() },
                             onHabitAccrualToggle = { enabled -> onAccrualToggleChanged(enabled) },
                             onAcceptLegacyPlan = { acceptLegacyPlan() },
                             onDismissLegacyPlan = { dismissLegacyPlan() },
@@ -296,6 +298,15 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
                             onClose = { dismiss() },
                             onMoreOptionsClick = { showMoreOptionsMenu() },
                             onRetrySave = { saveChanges() }
+                        )
+                    }
+                    habitPickerOptions?.let { options ->
+                        TaskHabitPickerDialog(
+                            options = options,
+                            selectedHabitUuid = selectedLinkedHabitUuid,
+                            onSelect = ::selectHabit,
+                            onUnlink = { selectHabit(null) },
+                            onDismiss = { habitPickerOptions = null },
                         )
                     }
                 }
@@ -554,7 +565,8 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
                     color = TaskThemeUtils.resolvePaletteColor(context, h.color, palette.accent),
                     isArchived = h.isArchived,
                     isIncompatible = !isCompatibleHabit(h),
-                    timeAccrualEnabled = selectedHabitTimeAccrualEnabled
+                    timeAccrualEnabled = selectedHabitTimeAccrualEnabled,
+                    iconRef = launchComponent.organizationFacade.getHabitVisualIdentity(uuid)?.iconRef ?: IconRef.None,
                 )
             } else null
         }
@@ -767,44 +779,39 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
         val app = requireContext().applicationContext as? HabitsApplication
         if (app?.component !== launchComponent || taskDeleted) return
 
-        val eligibleHabits = launchComponent.habitList.filter { habit ->
-            !habit.isArchived && isCompatibleHabit(habit)
-        }
+        habitPickerOptions = launchComponent.habitList
+            .filter { !it.isArchived && isCompatibleHabit(it) }
+            .mapNotNull { habit ->
+                val uuid = habit.uuid ?: return@mapNotNull null
+                TaskHabitPickerOption(
+                    uuid = uuid,
+                    name = habit.name,
+                    unit = habit.unit,
+                    color = ComposeColor(TaskThemeUtils.resolvePaletteColor(requireContext(), habit.color, palette.accent)),
+                    iconRef = launchComponent.organizationFacade.getHabitVisualIdentity(uuid)?.iconRef ?: IconRef.None,
+                )
+            }
+    }
 
-        if (eligibleHabits.isEmpty()) {
-            CustomDialogs.showInfoDialog(
-                context = requireContext(),
-                title = getString(R.string.task_detail_habit_link),
-                message = getString(R.string.task_detail_habit_link_empty),
-                positiveText = getString(android.R.string.ok)
-            )
+    private fun selectHabit(uuid: String?) {
+        habitPickerOptions = null
+        if (HabitsApplication.component !== launchComponent || taskDeleted) return
+        if (uuid == null) {
+            unlinkHabit()
             return
         }
 
-        val habitNames = eligibleHabits.map { "${it.name} (${it.unit})" }
-        val currentIndex = eligibleHabits.indexOfFirst { it.uuid == selectedLinkedHabitUuid }
-
-        CustomDialogs.showSingleChoiceDialog(
-            context = requireContext(),
-            title = getString(R.string.task_detail_select_habit),
-            options = habitNames,
-            selectedIndex = currentIndex,
-            neutralText = if (selectedLinkedHabitUuid != null) getString(R.string.task_detail_unlink) else null,
-            onNeutral = if (selectedLinkedHabitUuid != null) { { unlinkHabit() } } else null
-        ) { which ->
-            if (HabitsApplication.component !== launchComponent || taskDeleted) return@showSingleChoiceDialog
-            val chosen = launchComponent.habitList.getByUUID(eligibleHabits[which].uuid)
-                ?.takeIf { !it.isArchived && isCompatibleHabit(it) } ?: return@showSingleChoiceDialog
-            val habitChanged = chosen.uuid != selectedLinkedHabitUuid
-            selectedLinkedHabitUuid = chosen.uuid
-            if (habitChanged) {
-                selectedHabitTimeAccrualEnabled = false
-                selectedHabitLinkEffectiveFrom = null
-            }
-            updateUiState()
-            if (!isCreateMode) {
-                saveChanges()
-            }
+        val chosen = launchComponent.habitList.getByUUID(uuid)
+            ?.takeIf { !it.isArchived && isCompatibleHabit(it) } ?: return
+        val habitChanged = chosen.uuid != selectedLinkedHabitUuid
+        selectedLinkedHabitUuid = chosen.uuid
+        if (habitChanged) {
+            selectedHabitTimeAccrualEnabled = false
+            selectedHabitLinkEffectiveFrom = null
+        }
+        updateUiState()
+        if (!isCreateMode) {
+            saveChanges()
         }
     }
 
@@ -1083,6 +1090,7 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
     }
 
     override fun onDestroyView() {
+        habitPickerOptions = null
         viewReady = false
         saveHandler.removeCallbacks(pendingSave)
         super.onDestroyView()

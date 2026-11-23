@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -195,11 +197,12 @@ fun UHabitSegmentedPillTab(
 
 /**
  * Compact 40x24dp animated toggle switch matching UHabit Next's Minimal & Refined form aesthetic.
+ * When [onCheckedChange] is null, renders as an indicator without duplicate click/toggle semantics.
  */
 @Composable
 fun UHabitCompactSwitch(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
     colors: UHabitComposeColors = LocalUHabitComposeColors.current
 ) {
@@ -211,18 +214,28 @@ fun UHabitCompactSwitch(
         label = "switchOffset"
     )
 
+    val toggleMod = if (onCheckedChange != null) {
+        Modifier.toggleable(
+            value = checked,
+            role = Role.Switch,
+            onValueChange = onCheckedChange
+        )
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
             .size(width = 40.dp, height = 24.dp)
             .clip(CircleShape)
             .background(trackBg)
-            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
+            .then(toggleMod)
             .padding(3.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
             modifier = Modifier
-                .padding(start = thumbOffset.dp)
+                .offset(x = thumbOffset.dp)
                 .size(18.dp)
                 .clip(CircleShape)
                 .background(Color.White)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,7 +73,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.isoron.uhabits.R
+import org.isoron.uhabits.compose.LocalUHabitDesignTokens
 import org.isoron.uhabits.compose.UHabitComposeColors
+import org.isoron.uhabits.compose.components.UHabitCardDivider
+import org.isoron.uhabits.compose.components.UHabitCompactSwitch
+import org.isoron.uhabits.core.containers.IconRef
 import org.isoron.uhabits.core.userTasks.due.TaskDue
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -117,7 +123,8 @@ data class LinkedHabitState(
     val color: Int?,
     val isArchived: Boolean,
     val isIncompatible: Boolean,
-    val timeAccrualEnabled: Boolean
+    val timeAccrualEnabled: Boolean,
+    val iconRef: IconRef = IconRef.None,
 )
 
 data class TagItemState(
@@ -150,7 +157,6 @@ fun TaskDetailComposeScreen(
     onDeleteSubtask: (id: String) -> Unit,
     onFocusClick: () -> Unit,
     onHabitLinkClick: () -> Unit,
-    onHabitUnlinkClick: () -> Unit,
     onHabitAccrualToggle: (Boolean) -> Unit,
     onAcceptLegacyPlan: () -> Unit,
     onDismissLegacyPlan: () -> Unit,
@@ -394,7 +400,6 @@ fun TaskDetailComposeScreen(
                     colors = colors,
                     onFocusClick = onFocusClick,
                     onHabitLinkClick = onHabitLinkClick,
-                    onHabitUnlinkClick = onHabitUnlinkClick,
                     onHabitAccrualToggle = onHabitAccrualToggle
                 )
             }
@@ -1180,263 +1185,123 @@ private fun SubtaskRowItem(
 // ============================================================================
 
 @Composable
-private fun IntegrationGroupContainer(
+internal fun IntegrationGroupContainer(
     hasFocusFeature: Boolean,
     focusSummary: String?,
     linkedHabit: LinkedHabitState?,
     colors: UHabitComposeColors,
     onFocusClick: () -> Unit,
     onHabitLinkClick: () -> Unit,
-    onHabitUnlinkClick: () -> Unit,
-    onHabitAccrualToggle: (Boolean) -> Unit
+    onHabitAccrualToggle: (Boolean) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(colors.surfaceVariant).copy(alpha = 0.35f))
-            .border(0.5.dp, Color(colors.border).copy(alpha = 0.25f), RoundedCornerShape(12.dp))
-    ) {
-        // 1. Focus Row
-        if (hasFocusFeature) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable(onClick = onFocusClick)
-                    .testTag("taskDetailFocus")
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_cat_focus),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(Color(colors.accent)),
-                    modifier = Modifier.size(18.dp)
-                )
+    val classic = colors.isClassicSectionLayout
+    val shape = RoundedCornerShape(12.dp)
+    val surface = if (colors.isPureBlack) colors.resolveSectionSurfaceColor() else colors.surfaceVariantColor.copy(alpha = 0.32f)
+    val container = if (classic) Modifier else Modifier
+        .clip(shape)
+        .background(surface)
+        .border(1.dp, colors.resolveSectionBorderColor(), shape)
 
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().then(container)) {
+        val stacked = maxWidth < 340.dp || LocalConfiguration.current.fontScale >= 1.35f
+        val primary = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, color = colors.foregroundColor)
+        val secondary = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, color = colors.secondaryColor)
+        Column {
+            if (hasFocusFeature) {
+                TaskIntegrationActionRow(
+                    tag = "taskDetailFocus",
+                    action = stringResource(R.string.task_detail_start),
+                    stacked = stacked,
+                    colors = colors,
+                    onClick = onFocusClick,
+                    icon = {
+                        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_cat_focus),
+                                contentDescription = null,
+                                colorFilter = ColorFilter.tint(colors.accentColor),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    },
+                ) {
                     BasicText(
                         text = stringResource(R.string.task_detail_focus),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(colors.foreground),
-                            fontFamily = FontFamily.Default
-                        )
+                        style = primary.copy(fontWeight = FontWeight.SemiBold),
                     )
-                    Spacer(modifier = Modifier.height(1.dp))
                     BasicText(
-                        text = focusSummary ?: stringResource(R.string.task_detail_focus_start_prompt),
+                        text = focusSummary ?: stringResource(R.string.task_detail_focus_spent_minutes, 0),
                         modifier = Modifier.testTag("taskDetailFocusSummary"),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(
-                            fontSize = 11.5.sp,
-                            color = Color(colors.secondary),
-                            fontFamily = FontFamily.Default
-                        )
+                        style = secondary,
                     )
                 }
-
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(colors.accent).copy(alpha = 0.12f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    BasicText(
-                        text = stringResource(R.string.task_detail_start),
-                        style = TextStyle(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(colors.accent),
-                            fontFamily = FontFamily.Default
-                        )
-                    )
-                }
+                TaskIntegrationDivider(colors)
             }
 
-            // Divider between Focus and Habit
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 40.dp)
-                    .height(0.5.dp)
-                    .background(Color(colors.border).copy(alpha = 0.3f))
-            )
-        }
-
-        // 2. Habit Link Row
-        if (linkedHabit == null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable(onClick = onHabitLinkClick)
-                    .testTag("taskDetailHabitLink")
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            val action = if (linkedHabit == null) R.string.task_detail_link_action else R.string.task_detail_change
+            TaskIntegrationActionRow(
+                tag = "taskDetailHabitLink",
+                action = stringResource(action),
+                stacked = stacked,
+                colors = colors,
+                onClick = onHabitLinkClick,
+                icon = {
+                    TaskLinkedHabitIcon(
+                        iconRef = linkedHabit?.iconRef ?: IconRef.None,
+                        color = linkedHabit?.color?.let(::Color) ?: colors.secondaryColor,
+                    )
+                },
             ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_cat_list_todo),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(Color(colors.secondary)),
-                    modifier = Modifier.size(18.dp)
-                )
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                if (linkedHabit == null) {
+                    BasicText(
+                        text = stringResource(R.string.task_detail_link_habit_prompt),
+                        style = primary.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                } else {
+                    BasicText(
+                        text = linkedHabit.name,
+                        modifier = Modifier.testTag("taskDetailLinkedHabit"),
+                        style = primary.copy(fontWeight = FontWeight.SemiBold),
+                    )
                     BasicText(
                         text = stringResource(R.string.task_detail_habit_link),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(colors.foreground),
-                            fontFamily = FontFamily.Default
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(1.dp))
-                    BasicText(
-                        text = stringResource(R.string.task_detail_habit_link_subtitle),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(
-                            fontSize = 11.5.sp,
-                            color = Color(colors.secondary),
-                            fontFamily = FontFamily.Default
-                        )
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(colors.secondary).copy(alpha = 0.08f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    BasicText(
-                        text = stringResource(R.string.task_detail_link_action),
-                        style = TextStyle(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(colors.foreground),
-                            fontFamily = FontFamily.Default
-                        )
+                        style = secondary,
                     )
                 }
             }
-        } else {
-            Column(
-                modifier = Modifier
+
+            if (linkedHabit != null && !linkedHabit.isArchived && !linkedHabit.isIncompatible) {
+                TaskIntegrationDivider(colors)
+                val label = stringResource(R.string.task_detail_accrual_toggle_label)
+                val toggle = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val habitColor = linkedHabit.color?.let { Color(it) } ?: Color(colors.accent)
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(habitColor)
+                    .heightIn(min = 48.dp)
+                    .testTag("taskDetailHabitAccrual")
+                    .toggleable(
+                        value = linkedHabit.timeAccrualEnabled,
+                        role = Role.Switch,
+                        onValueChange = onHabitAccrualToggle,
                     )
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        BasicText(
-                            text = linkedHabit.name,
-                            modifier = Modifier.testTag("taskDetailLinkedHabit"),
-                            style = TextStyle(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(colors.foreground),
-                                fontFamily = FontFamily.Default
-                            )
-                        )
-                        Spacer(modifier = Modifier.height(1.dp))
-                        BasicText(
-                            text = "${linkedHabit.unit} · " + stringResource(
-                                if (linkedHabit.timeAccrualEnabled) R.string.task_detail_accrual_on else R.string.task_detail_accrual_off
-                            ),
-                            modifier = Modifier.testTag("taskDetailHabitAccrualSummary"),
-                            style = TextStyle(
-                                fontSize = 11.5.sp,
-                                color = Color(colors.secondary),
-                                fontFamily = FontFamily.Default
-                            )
-                        )
-                    }
-
-                    // Change button
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(onClick = onHabitLinkClick)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        BasicText(
-                            text = stringResource(R.string.task_detail_change),
-                            style = TextStyle(
-                                fontSize = 12.sp,
-                                color = Color(colors.accent),
-                                fontFamily = FontFamily.Default
-                            )
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(4.dp))
-
-                    // Unlink button
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onHabitUnlinkClick)
-                            .testTag("taskDetailHabitUnlink"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = stringResource(R.string.task_detail_unlink),
-                            colorFilter = ColorFilter.tint(Color(colors.secondary)),
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                }
-
-                if (!linkedHabit.isArchived && !linkedHabit.isIncompatible) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp)
-                    ) {
-                        BasicText(
-                            text = stringResource(R.string.task_detail_accrual_toggle_label),
-                            modifier = Modifier.weight(1f),
-                            style = TextStyle(
-                                fontSize = 12.sp,
-                                color = Color(colors.foreground).copy(alpha = 0.85f),
-                                fontFamily = FontFamily.Default
-                            )
-                        )
-
-                        CustomCompactSwitch(
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                if (stacked) {
+                    Column(toggle, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BasicText(text = label, style = primary)
+                        UHabitCompactSwitch(
                             checked = linkedHabit.timeAccrualEnabled,
                             colors = colors,
-                            onCheckedChange = onHabitAccrualToggle
+                            modifier = Modifier.align(Alignment.End),
+                        )
+                    }
+                } else {
+                    Row(
+                        toggle,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText(text = label, style = primary, modifier = Modifier.weight(1f))
+                        UHabitCompactSwitch(
+                            checked = linkedHabit.timeAccrualEnabled,
+                            colors = colors,
                         )
                     }
                 }
@@ -1446,38 +1311,47 @@ private fun IntegrationGroupContainer(
 }
 
 @Composable
-private fun CustomCompactSwitch(
-    checked: Boolean,
+private fun TaskIntegrationActionRow(
+    tag: String,
+    action: String,
+    stacked: Boolean,
     colors: UHabitComposeColors,
-    onCheckedChange: (Boolean) -> Unit
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+    content: @Composable () -> Unit,
 ) {
-    val trackBg = if (checked) Color(colors.accent) else Color(colors.secondary).copy(alpha = 0.25f)
-    val label = stringResource(R.string.task_detail_accrual_toggle_label)
-    val thumbOffset by animateFloatAsState(
-        targetValue = if (checked) 14f else 0f,
-        animationSpec = tween(150),
-        label = "switch"
+    val actionStyle = TextStyle(
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Medium,
+        color = colors.accentColor,
     )
-
-    Box(
+    Row(
         modifier = Modifier
-            .size(width = 38.dp, height = 22.dp)
-            .clip(CircleShape)
-            .background(trackBg)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .testTag("taskDetailHabitAccrual")
-            .semantics { contentDescription = label }
-            .padding(2.dp),
-        contentAlignment = Alignment.CenterStart
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .testTag(tag)
+            .clickable(role = Role.Button, onClickLabel = action, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = if (stacked) Alignment.Top else Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(18.dp)
-                .padding(start = thumbOffset.dp)
-                .clip(CircleShape)
-                .background(Color.White)
-        )
+        icon()
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            content()
+            if (stacked) BasicText(text = action, style = actionStyle, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (!stacked) BasicText(text = action, style = actionStyle)
     }
+}
+
+@Composable
+private fun TaskIntegrationDivider(colors: UHabitComposeColors) {
+    UHabitCardDivider(
+        modifier = Modifier.padding(horizontal = 12.dp),
+        colors = colors,
+        verticalPadding = 0.dp,
+    )
 }
 
 // ============================================================================

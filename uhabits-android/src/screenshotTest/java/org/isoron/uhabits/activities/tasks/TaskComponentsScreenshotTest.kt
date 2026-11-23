@@ -19,6 +19,7 @@ import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.settings.SettingsThemePaletteResolver
 import org.isoron.uhabits.compose.UHabitComposeColors
 import org.isoron.uhabits.compose.UHabitComposeTheme
+import org.isoron.uhabits.core.containers.IconRef
 import org.isoron.uhabits.core.preferences.MemoryStorage
 import org.isoron.uhabits.core.preferences.Preferences
 import org.isoron.uhabits.core.ui.ThemeSwitcher
@@ -179,6 +180,95 @@ class TaskComponentsScreenshotTest {
             expanded = false,
             onToggle = {}
         )
+    }
+
+    @Test
+    fun taskHabitLink_unlinked_light() = captureIntegrationGroup(
+        image = "task_habit_link_unlinked_light.png",
+        colors = lightColors,
+        focusSummary = "Затрачено: 1 ч 25 мин",
+        linkedHabit = null,
+    )
+
+    @Test
+    fun taskHabitLink_linked_accrual_disabled_dark() = captureIntegrationGroup(
+        image = "task_habit_link_linked_accrual_disabled_dark.png",
+        colors = darkColors,
+        focusSummary = "Затрачено: 0 мин",
+        linkedHabit = LinkedHabitState(
+            uuid = "habit-english",
+            name = "Английский язык",
+            unit = "минуты",
+            color = 0xFF2196F3.toInt(),
+            isArchived = false,
+            isIncompatible = false,
+            timeAccrualEnabled = false,
+            iconRef = IconRef.Vector("lucide:book"),
+        ),
+    )
+
+    @Test
+    fun taskHabitLink_linked_accrual_enabled_amoled() = captureIntegrationGroup(
+        image = "task_habit_link_linked_accrual_enabled_amoled.png",
+        colors = amoledColors,
+        focusSummary = "Затрачено: 50 мин",
+        linkedHabit = LinkedHabitState(
+            uuid = "habit-work",
+            name = "Глубокая работа",
+            unit = "мин",
+            color = 0xFFFF9800.toInt(),
+            isArchived = false,
+            isIncompatible = false,
+            timeAccrualEnabled = true,
+            iconRef = IconRef.Vector("lucide:briefcase"),
+        ),
+    )
+
+    @Test
+    @Config(qualifiers = "+ru-rRU-night", fontScale = 2f)
+    fun taskHabitLink_narrow_font200_multiline() {
+        assertLargeTextConfiguration()
+        captureIntegrationGroup(
+            image = "task_habit_link_narrow_font200_multiline.png",
+            colors = productionAmoledColors(),
+            focusSummary = "Затрачено: 50 мин",
+            linkedHabit = LinkedHabitState(
+                uuid = "habit-work",
+                name = "Глубокая работа и материалы",
+                unit = "мин",
+                color = 0xFFFF9800.toInt(),
+                isArchived = false,
+                isIncompatible = false,
+                timeAccrualEnabled = true,
+                iconRef = IconRef.Vector("lucide:briefcase"),
+            ),
+        )
+    }
+
+    private fun captureIntegrationGroup(
+        image: String,
+        colors: UHabitComposeColors,
+        focusSummary: String?,
+        linkedHabit: LinkedHabitState?,
+    ) {
+        composeTestRule.setContent {
+            UHabitComposeTheme(colors = colors) {
+                Box(
+                    Modifier.fillMaxWidth().background(colors.backgroundColor).padding(16.dp)
+                ) {
+                    IntegrationGroupContainer(
+                        hasFocusFeature = true,
+                        focusSummary = focusSummary,
+                        linkedHabit = linkedHabit,
+                        colors = colors,
+                        onFocusClick = {},
+                        onHabitLinkClick = {},
+                        onHabitAccrualToggle = {},
+                    )
+                }
+            }
+        }
+        composeTestRule.onRoot().captureRoboImage(image)
     }
 
     private fun assertLargeTextConfiguration() {
