@@ -30,7 +30,9 @@ import org.isoron.uhabits.core.ui.views.Theme
 enum class StreakPeriod {
     WEEK,
     MONTH,
-    ALL
+    ALL,
+    QUARTER,
+    YEAR
 }
 
 data class StreakSlice(
@@ -47,7 +49,7 @@ data class StreakCardState(
     val firstWeekday: DayOfWeek = DayOfWeek.MONDAY,
     val today: LocalDate = getToday()
 ) {
-    fun forPeriod(period: StreakPeriod): StreakSlice {
+    fun forPeriod(period: StreakPeriod, bestLimit: Int = 5): StreakSlice {
         val pool = (allStreaks + listOfNotNull(latestStreak) + bestStreaks)
             .distinct()
             .filter { it.length > 0 }
@@ -57,6 +59,15 @@ data class StreakCardState(
                 val periodStart = today.startOfWeek(firstWeekday)
                 val periodEnd = periodStart.plus(6)
                 pool.filter { !it.end.isOlderThan(periodStart) && !it.start.isNewerThan(periodEnd) }
+            }
+            StreakPeriod.QUARTER, StreakPeriod.YEAR -> {
+                val start = if (period == StreakPeriod.YEAR) today.startOfYear() else today.startOfQuarter()
+                val next = if (period == StreakPeriod.YEAR || start.month == 10) {
+                    LocalDate(start.year + 1, 1, 1)
+                } else {
+                    LocalDate(start.year, start.month + 3, 1)
+                }
+                pool.filter { !it.end.isOlderThan(start) && it.start.isOlderThan(next) }
             }
             StreakPeriod.MONTH -> {
                 val periodStart = today.startOfMonth()
@@ -68,7 +79,7 @@ data class StreakCardState(
         val best = filtered
             .filterNot { it == latest }
             .sortedWith { a, b -> b.compareLonger(a) }
-            .take(5)
+            .take(bestLimit)
         return StreakSlice(latestStreak = latest, bestStreaks = best)
     }
 }

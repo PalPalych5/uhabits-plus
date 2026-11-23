@@ -1095,4 +1095,7 @@
     <string name="target_limit_ongoing">В пределах лимита · период не завершён</string>
     <string name="target_limit_no_logs">Нет записей за период · лимит %1$s</string>
     <string name="target_limit_exceeded">Лимит превышен: %1$s из %2$s</string>
+    <string name="streak_top_count">Топ %1$d</string>
+    <string name="streak_count_all">Все</string>
+    <string name="habit_picker_no_area">Без сферы</string>
 </resources>

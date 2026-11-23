@@ -1022,7 +1022,7 @@ private fun HabitOrganizationDetailsSection(
                 title = stringResource(R.string.habit_timer),
                 subtitle = stringResource(R.string.timer_enabled),
                 checked = state.timerEnabled,
-                colors = colors,
+                colors = colors.copy(accent = state.androidColor),
                 onCheckedChange = { state.timerEnabled = it }
             )
 
@@ -1046,7 +1046,7 @@ private fun HabitOrganizationDetailsSection(
                         title = stringResource(R.string.focus_credit_descendants),
                         subtitle = stringResource(R.string.focus_credit_descendants_summary),
                         checked = state.focusIncludeDescendants,
-                        colors = colors,
+                        colors = colors.copy(accent = state.androidColor),
                         onCheckedChange = { state.focusIncludeDescendants = it }
                     )
                 }
@@ -1616,6 +1616,6 @@ private fun SettingDivider(
             .fillMaxWidth()
             .padding(start = startIndent)
             .height(0.5.dp)
-            .background(colors.resolveDividerColor().copy(alpha = if (colors.isDark) 0.20f else 0.25f))
+            .background(colors.resolveDividerColor())
     )
 }

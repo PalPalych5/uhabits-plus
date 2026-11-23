@@ -32,11 +32,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -50,6 +52,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +65,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalView
 import org.isoron.uhabits.activities.common.views.CompactPopupMenu
 import org.isoron.uhabits.activities.common.views.ScrollableDataChart
@@ -974,19 +979,22 @@ fun HabitBarHistorySection(
 }
 
 /** Streak metrics summary section. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HabitStreakSummary(
     state: StreakCardState,
     selectedPeriod: StreakPeriod = StreakPeriod.ALL,
     periodLabel: String? = null,
     onSelectPeriod: ((android.graphics.Rect?) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bestLimit: Int = 5,
+    onSelectLimit: ((android.graphics.Rect?) -> Unit)? = null
 ) {
     val androidColor = state.theme.color(state.color).toInt()
     val colors = LocalUHabitComposeColors.current
     val trackColor = resolveTargetTrackColor(colors)
     val barTextColor = TargetChart.resolveFilledBarTextColor(androidColor)
-    val slice = state.forPeriod(selectedPeriod)
+    val slice = state.forPeriod(selectedPeriod, bestLimit)
     val validLatest = slice.latestStreak?.takeIf { it.length > 0 }
     val displayBest = slice.bestStreaks
     val hasLatest = validLatest != null
@@ -996,16 +1004,36 @@ fun HabitStreakSummary(
         ?.toLong()
 
     HabitSectionCard(modifier = modifier) {
-        HabitSectionHeader(
+        UHabitSectionHeader(
             title = stringResource(R.string.streak_card_title),
-            action = if (onSelectPeriod != null && !periodLabel.isNullOrBlank()) {
+            wrapTrailing = true,
+            trailing = if (onSelectLimit != null || onSelectPeriod != null) {
                 {
-                    HabitActionChip(
-                        text = periodLabel,
-                        onClick = {},
-                        hasDropdown = true,
-                        onAnchorClick = onSelectPeriod
-                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (onSelectLimit != null) {
+                            HabitActionChip(
+                                text = if (bestLimit == Int.MAX_VALUE) {
+                                    stringResource(R.string.streak_count_all)
+                                } else {
+                                    stringResource(R.string.streak_top_count, bestLimit)
+                                },
+                                onClick = {},
+                                hasDropdown = true,
+                                onAnchorClick = onSelectLimit
+                            )
+                        }
+                        if (onSelectPeriod != null && !periodLabel.isNullOrBlank()) {
+                            HabitActionChip(
+                                text = periodLabel,
+                                onClick = {},
+                                hasDropdown = true,
+                                onAnchorClick = onSelectPeriod
+                            )
+                        }
+                    }
                 }
             } else null
         )
@@ -1059,11 +1087,14 @@ fun HabitStreakSummary(
 }
 
 /** Day-of-week frequency distribution section. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun HabitFrequencySection(
     state: FrequencyCardState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isParentScrolling: Boolean = false
 ) {
+    val context = LocalContext.current
     val colors = LocalUHabitComposeColors.current
     val androidColor = state.theme.color(state.color).toInt()
     val gridColor = resolveTargetTrackColor(colors)
@@ -1080,9 +1111,23 @@ fun HabitFrequencySection(
                 firstWeekday = state.firstWeekday,
                 primaryColor = androidColor,
                 textColor = colors.secondary,
+                isParentScrolling = isParentScrolling,
+                markerLabel = { marker ->
+                    val locale = context.resources.configuration.locales[0]
+                    val date = java.time.LocalDate.of(marker.month.year, marker.month.month, 1)
+                    val month = date.format(java.time.format.DateTimeFormatter.ofPattern("LLLL yyyy", locale))
+                    val weekday = java.time.DayOfWeek.of((marker.weekday.daysSinceSunday + 6) % 7 + 1)
+                        .getDisplayName(java.time.format.TextStyle.FULL, locale)
+                    val format = java.text.NumberFormat.getNumberInstance(locale)
+                    val value = if (state.isNumerical) format.format(marker.value / 1000.0) else format.format(marker.value)
+                    val quantity = if (state.isNumerical && state.unit.isNotBlank()) "$value ${state.unit}" else value
+                    "$month · $weekday\n$quantity"
+                },
                 gridColor = gridColor,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics { testTagsAsResourceId = true }
+                    .testTag("habit_frequency_chart")
                     .height(180.dp)
             )
         }
@@ -1159,7 +1204,8 @@ fun HabitDetailsScreen(
     onEditHistory: (() -> Unit)? = null,
     onDateClickedListener: OnDateClickedListener? = null,
     // Effective read notice
-    onEffectiveNoticeClick: (() -> Unit)? = null
+    onEffectiveNoticeClick: (() -> Unit)? = null,
+    habitId: Long? = null
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
@@ -1167,7 +1213,7 @@ fun HabitDetailsScreen(
     val horizontalMargin = if (isClassic) 0.dp else 16.dp
     val topPadding = if (isClassic) 0.dp else 12.dp
     val interCardSpacing = if (isClassic) 0.dp else 10.dp
-    val bottomPadding = 32.dp
+    val bottomPadding = if (isClassic) 0.dp else 16.dp
 
     val readOnlyDateClickListener = remember(onDateClickedListener) {
         onDateClickedListener ?: object : OnDateClickedListener {
@@ -1176,11 +1222,14 @@ fun HabitDetailsScreen(
         }
     }
 
-    var selectedStreakPeriod by remember { mutableStateOf(StreakPeriod.ALL) }
+    var selectedStreakPeriod by rememberSaveable(habitId) { mutableStateOf(StreakPeriod.ALL) }
+    var streakBestLimit by rememberSaveable(habitId) { mutableStateOf(5) }
     val streakPeriodOptions = remember {
         listOf(
             StreakPeriod.WEEK to R.string.reports_tab_week,
             StreakPeriod.MONTH to R.string.reports_tab_month,
+            StreakPeriod.QUARTER to R.string.quarter,
+            StreakPeriod.YEAR to R.string.reports_tab_year,
             StreakPeriod.ALL to R.string.reports_tab_all
         )
     }
@@ -1269,6 +1318,7 @@ fun HabitDetailsScreen(
                     CompactPopupMenu.show(
                         anchor = hostView,
                         anchorRectOnScreen = anchorRect,
+                        selectionAccent = state.theme.color(state.color).toInt(),
                         entries = scoreLabels.mapIndexed { index, label ->
                             CompactPopupMenu.Entry.Item(
                                 id = index,
@@ -1293,6 +1343,7 @@ fun HabitDetailsScreen(
                     CompactPopupMenu.show(
                         anchor = hostView,
                         anchorRectOnScreen = anchorRect,
+                        selectionAccent = state.theme.color(state.color).toInt(),
                         entries = barLabels.mapIndexed { index, label ->
                             CompactPopupMenu.Entry.Item(
                                 id = index,
@@ -1323,11 +1374,33 @@ fun HabitDetailsScreen(
             HabitStreakSummary(
                 state = state.streaks,
                 selectedPeriod = selectedStreakPeriod,
+                bestLimit = streakBestLimit,
+                onSelectLimit = { anchorRect ->
+                    val limits = listOf(5, 10, 20, Int.MAX_VALUE)
+                    CompactPopupMenu.show(
+                        anchor = hostView,
+                        anchorRectOnScreen = anchorRect,
+                        selectionAccent = state.theme.color(state.color).toInt(),
+                        entries = limits.map { limit ->
+                            CompactPopupMenu.Entry.Item(
+                                id = limit,
+                                title = if (limit == Int.MAX_VALUE) {
+                                    context.getString(R.string.streak_count_all)
+                                } else {
+                                    context.getString(R.string.streak_top_count, limit)
+                                },
+                                selected = limit == streakBestLimit
+                            )
+                        },
+                        onItemClick = { streakBestLimit = it }
+                    )
+                },
                 periodLabel = context.getString(activeLabelRes),
                 onSelectPeriod = { anchorRect ->
                     CompactPopupMenu.show(
                         anchor = hostView,
                         anchorRectOnScreen = anchorRect,
+                        selectionAccent = state.theme.color(state.color).toInt(),
                         entries = streakPeriodOptions.mapIndexed { index, (period, labelRes) ->
                             CompactPopupMenu.Entry.Item(
                                 id = index,
@@ -1346,7 +1419,8 @@ fun HabitDetailsScreen(
         // 10. Frequency Breakdown Section
         if (!state.quantityUnavailable) {
             HabitFrequencySection(
-                state = state.frequency
+                state = state.frequency,
+                isParentScrolling = scrollState.isScrollInProgress
             )
         }
     }

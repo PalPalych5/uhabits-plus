@@ -130,6 +130,7 @@ class ShowHabitView(context: Context) : FrameLayout(context) {
 
     init {
         val composeView = ComposeView(context).apply {
+            id = R.id.habit_details_content
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 UHabitComposeTheme(composeColors) {
@@ -156,6 +157,7 @@ class ShowHabitView(context: Context) : FrameLayout(context) {
                             if (state != null) {
                         HabitDetailsScreen(
                             state = state,
+                            habitId = habit?.id,
                             colors = composeColors,
                             focusProgress = currentFocusProgress,
                             isEffectiveReadUnavailable = isEffectiveReadUnavailable,

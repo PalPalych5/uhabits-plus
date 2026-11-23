@@ -422,12 +422,7 @@ private fun SkipScopeSegment(
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = when {
-            !selected -> Color.Transparent
-            colors.isPureBlack -> colors.surfaceVariantColor
-            else -> colors.dialogSurfaceColor
-        },
-        border = if (selected) BorderStroke(1.dp, colors.accentColor.copy(alpha = 0.5f)) else null,
+        color = if (selected) colors.accentColor.copy(alpha = 0.14f) else Color.Transparent,
         shadowElevation = 0.dp,
         modifier = modifier
             .heightIn(min = 34.dp)
@@ -465,8 +460,8 @@ private fun SkipSphereChip(
             colors.surfaceVariantColor.copy(alpha = 0.35f)
         },
         border = BorderStroke(
-            width = if (checked) 1.5.dp else 1.dp,
-            color = if (checked) colors.accentColor else colors.borderColor,
+            width = 1.dp,
+            color = colors.borderColor.copy(alpha = 0.5f),
         ),
         shadowElevation = 0.dp,
         modifier = Modifier

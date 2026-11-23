@@ -650,6 +650,7 @@ object CustomDialogs {
         message: CharSequence? = null,
         neutralText: CharSequence? = null,
         onNeutral: (() -> Unit)? = null,
+        selectionAccent: Int? = null,
         onSelect: (Int) -> Unit
     ): AlertDialog {
         val dialog = createTransparentDialog(context)
@@ -675,7 +676,8 @@ object CustomDialogs {
                     dialog.dismiss()
                 },
                 onNeutral = handleNeutral,
-                onDismiss = dialog::dismiss
+                onDismiss = dialog::dismiss,
+                selectionAccent = selectionAccent?.let { androidx.compose.ui.graphics.Color(it) }
             )
         }
     }
@@ -709,6 +711,7 @@ object CustomDialogs {
         is24Hour: Boolean,
         neutralText: CharSequence? = null,
         onNeutral: (() -> Unit)? = null,
+        confirmationAccent: Int? = null,
         onConfirm: (hour: Int, minute: Int) -> Unit
     ): AlertDialog {
         val dialog = MaterialAlertDialogBuilder(context, R.style.CustomTransparentDialogTheme).create()
@@ -724,7 +727,9 @@ object CustomDialogs {
             picker.currentHour = startHour
             picker.currentMinute = startMinute
         }
-        dialog.showPlatformPicker(title, picker, context.getString(android.R.string.ok), neutralText, onNeutral) {
+        dialog.showPlatformPicker(
+            title, picker, context.getString(android.R.string.ok), neutralText, onNeutral, confirmationAccent
+        ) {
             picker.clearFocus()
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
                 onConfirm(picker.hour, picker.minute)

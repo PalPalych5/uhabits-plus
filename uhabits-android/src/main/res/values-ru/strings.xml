@@ -1424,4 +1424,7 @@
     <string name="task_duration_full_hm">%1$d ч %2$d мин</string>
     <string name="task_duration_full_h">%1$d ч</string>
     <string name="task_duration_full_m">%1$d мин</string>
+    <string name="streak_top_count">Топ %1$d</string>
+    <string name="streak_count_all">Все</string>
+    <string name="habit_picker_no_area">Без сферы</string>
 </resources>

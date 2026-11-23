@@ -582,7 +582,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         if (facade.mode == OrganizationAuthorityMode.CONTAINER_LOCAL) {
             val containers = facade.availableContainers()
             val items = mutableListOf<String>()
-            items.add(getString(R.string.habit_block_unassigned))
+            items.add(getString(R.string.habit_picker_no_area))
             items.addAll(containers.map { it.path ?: it.name })
 
             val currentIdx = if (containerId == null) 0 else {
@@ -592,6 +592,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
 
             CustomDialogs.showSingleChoiceDialog(
                 context = this,
+                selectionAccent = androidColor,
                 title = getString(R.string.habit_block),
                 options = items,
                 selectedIndex = currentIdx
@@ -615,6 +616,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
 
             CustomDialogs.showSingleChoiceDialog(
                 context = this,
+                selectionAccent = androidColor,
                 title = getString(R.string.habit_block),
                 options = items,
                 selectedIndex = blocks.indexOfFirst { it.id == blockId },
@@ -662,6 +664,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             }
             CustomDialogs.showSingleChoiceDialog(
                 context = this,
+                selectionAccent = androidColor,
                 title = getString(R.string.frequency),
                 options = options,
                 selectedIndex = currentIdx
@@ -684,6 +687,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         )
         CustomDialogs.showSingleChoiceDialog(
             context = this,
+            selectionAccent = androidColor,
             title = getString(R.string.target_type),
             options = options,
             selectedIndex = if (targetType == NumericalHabitType.AT_LEAST) 0 else 1
@@ -702,6 +706,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         val current = missingDataPolicy ?: MissingDataPolicy.DEFAULT_ZERO
         CustomDialogs.showSingleChoiceDialog(
             context = this,
+            selectionAccent = androidColor,
             title = getString(R.string.missing_entries_policy_label),
             options = options,
             selectedIndex = policies.indexOf(current).coerceAtLeast(0)
@@ -717,6 +722,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         val labels = tiers.map { getString(it.labelResId) }
         CustomDialogs.showSingleChoiceDialog(
             context = this,
+            selectionAccent = androidColor,
             title = getString(R.string.day_tier),
             options = labels,
             selectedIndex = tiers.indexOf(dayTier)
@@ -740,6 +746,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         val is24HourMode = DateFormat.is24HourFormat(this)
         CustomDialogs.showTimePickerDialog(
             context = this,
+            confirmationAccent = androidColor,
             title = getString(R.string.reminder),
             initialHour = currentHour,
             initialMinute = currentMin,
@@ -781,6 +788,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
 
         CustomDialogs.showSingleChoiceDialog(
             context = this,
+            selectionAccent = androidColor,
             title = getString(R.string.focus_credit_source),
             options = options,
             selectedIndex = currentIdx
@@ -903,6 +911,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         )
         CustomDialogs.showSingleChoiceDialog(
             context = this,
+            selectionAccent = androidColor,
             title = getString(R.string.goal_change_scope_title),
             options = options,
             selectedIndex = -1

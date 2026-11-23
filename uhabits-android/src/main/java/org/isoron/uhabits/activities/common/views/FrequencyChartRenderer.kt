@@ -125,6 +125,32 @@ class FrequencyChartRenderer {
         }
     }
 
+    internal data class Marker(
+        val month: LocalDate,
+        val weekday: DayOfWeek,
+        val value: Int,
+        val x: Float,
+        val y: Float
+    )
+
+    internal fun markerAt(
+        x: Float,
+        y: Float,
+        frequency: Map<LocalDate, Array<Int>>,
+        dataOffset: Int,
+        firstWeekday: DayOfWeek
+    ): Marker? {
+        if (baseSize <= 0 || columnWidth <= 0f || x < 0f || y < 0f) return null
+        val column = (x / columnWidth).toInt()
+        val row = (y / baseSize).toInt()
+        if (column >= nColumns - 1 || row >= 7) return null
+        val month = stepMonth(getToday().startOfMonth(), -nColumns + 2 - dataOffset + column)
+        val weekday = getWeekdaySequence(firstWeekday)[row]
+        val value = frequency[month]?.get((weekday.daysSinceSunday + 1) % 7) ?: return null
+        if (value <= 0) return null
+        return Marker(month, weekday, value, column * columnWidth + baseSize / 2f, (row + 0.5f) * baseSize)
+    }
+
     private fun drawColumn(
         canvas: Canvas,
         rect: RectF,

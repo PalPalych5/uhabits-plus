@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -93,7 +94,7 @@ internal fun ShowHabitToolbar(
                     painter = painterResource(R.drawable.ic_toolbar_edit),
                     contentDescription = stringResource(R.string.edit),
                     tint = tint,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.offset(x = 2.dp).size(24.dp)
                 )
             }
             ToolbarIconButton(

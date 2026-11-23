@@ -682,4 +682,9 @@
         <item name="android:letterSpacing">0.05</item>
     </style>
 
+    <item type="id" name="habit_details_content" />
+    <style name="UHabitPlatformTimePickerOverlay">
+        <item name="android:colorAccent">@color/grey_600</item>
+        <item name="android:colorControlActivated">@color/grey_600</item>
+    </style>
 </resources>

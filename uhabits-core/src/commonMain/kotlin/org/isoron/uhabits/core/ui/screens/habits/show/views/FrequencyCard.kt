@@ -29,7 +29,8 @@ data class FrequencyCardState(
     val firstWeekday: DayOfWeek,
     val frequency: HashMap<LocalDate, Array<Int>>,
     val theme: Theme,
-    val isNumerical: Boolean
+    val isNumerical: Boolean,
+    val unit: String = ""
 )
 
 class FrequencyCardPresenter {
@@ -41,6 +42,7 @@ class FrequencyCardPresenter {
         ) = FrequencyCardState(
             color = habit.color,
             isNumerical = habit.isNumerical,
+            unit = habit.unit,
             frequency = habit.originalEntries.computeWeekdayFrequency(
                 isNumerical = habit.isNumerical,
                 from = habit.effectiveStatisticsStartDate()

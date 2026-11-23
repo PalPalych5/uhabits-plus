@@ -6,6 +6,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
 import android.view.View
 import androidx.appcompat.app.AlertDialog
+import androidx.core.graphics.ColorUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,6 +47,7 @@ internal fun AlertDialog.showPlatformPicker(
     positiveText: CharSequence,
     neutralText: CharSequence? = null,
     onNeutral: (() -> Unit)? = null,
+    confirmationAccent: Int? = null,
     onConfirm: () -> Unit,
 ) {
     val palette = CustomDialogs.resolvePalette(context)
@@ -55,6 +57,7 @@ internal fun AlertDialog.showPlatformPicker(
             PlatformPickerContent(
                 title = title,
                 palette = palette,
+                confirmationAccent = confirmationAccent,
                 isDatePicker = isDatePicker,
                 positiveText = positiveText,
                 neutralText = neutralText,
@@ -80,6 +83,7 @@ internal fun AlertDialog.showPlatformPicker(
 private fun PlatformPickerContent(
     title: CharSequence,
     palette: SettingsThemePalette,
+    confirmationAccent: Int?,
     isDatePicker: Boolean,
     positiveText: CharSequence,
     neutralText: CharSequence?,
@@ -113,7 +117,11 @@ private fun PlatformPickerContent(
                 PickerAction(neutralText, Color(palette.onSurfaceVariant), actionHeight, onNeutral)
             }
             PickerAction(stringResource(android.R.string.cancel), Color(palette.onSurfaceVariant), actionHeight, onCancel)
-            PickerAction(positiveText, Color(palette.accent), actionHeight, onConfirm)
+            val positiveColor = confirmationAccent?.let { color ->
+                val opaque = ColorUtils.setAlphaComponent(color, 255)
+                if (ColorUtils.calculateContrast(opaque, palette.dialogSurface) >= 4.5) opaque else palette.onSurface
+            } ?: palette.accent
+            PickerAction(positiveText, Color(positiveColor), actionHeight, onConfirm)
         }
     }
 }

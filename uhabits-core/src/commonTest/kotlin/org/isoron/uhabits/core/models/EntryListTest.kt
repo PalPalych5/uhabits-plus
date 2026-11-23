@@ -32,6 +32,19 @@ import kotlin.test.assertEquals
 
 class EntryListTest {
     @Test
+    fun numericalWeekdayFrequencyIgnoresSkipAndUnknownSentinels() {
+        val month = LocalDate(2026, 11, 1)
+        val entries = EntryList()
+        entries.add(Entry(month, 1250))
+        entries.add(Entry(month.plus(7), Entry.SKIP))
+        entries.add(Entry(month.plus(14), Entry.UNKNOWN))
+        entries.add(Entry(month.plus(21), 500))
+
+        val values = entries.computeWeekdayFrequency(isNumerical = true).getValue(month)
+        assertEquals(1750, values.sum())
+    }
+
+    @Test
     fun testEmptyList() {
         val entries = EntryList()
         val today = LocalDate(2015, 1, 25)

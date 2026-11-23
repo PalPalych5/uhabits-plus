@@ -301,9 +301,11 @@ internal fun CustomSingleChoiceDialogContent(
     negativeText: CharSequence,
     onSelect: (Int) -> Unit,
     onNeutral: (() -> Unit)?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    selectionAccent: Color? = null
 ) {
     val colors = LocalUHabitComposeColors.current
+    val accent = selectionAccent ?: colors.accentColor
     var selection by remember { mutableIntStateOf(normalizeSelectedChoiceIndex(selectedIndex, options.size)) }
     CustomDialogFrame(
         title = title,
@@ -326,8 +328,8 @@ internal fun CustomSingleChoiceDialogContent(
                 val selected = index == selection
                 val decoration = if (selected) {
                     Modifier
-                        .background(colors.accentColor.copy(alpha = colors.accentColor.alpha * 0.12f), choiceShape)
-                        .border(1.dp, colors.accentColor.copy(alpha = colors.accentColor.alpha * 0.35f), choiceShape)
+                        .background(accent.copy(alpha = if (selectionAccent == null) 0.12f else 0.14f), choiceShape)
+                        .border(1.dp, accent.copy(alpha = if (selectionAccent == null) 0.35f else 0.25f), choiceShape)
                 } else {
                     Modifier
                 }
@@ -352,11 +354,11 @@ internal fun CustomSingleChoiceDialogContent(
                 ) {
                     Box(Modifier.width(38.dp), contentAlignment = Alignment.Center) {
                         Box(
-                            modifier = Modifier.size(16.dp).border(1.6.dp, colors.accentColor, CircleShape),
+                            modifier = Modifier.size(16.dp).border(1.6.dp, if (selectionAccent == null) accent else if (selected) colors.foregroundColor else colors.secondaryColor, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             if (selected) {
-                                Box(Modifier.size(8.dp).background(colors.accentColor, CircleShape))
+                                Box(Modifier.size(8.dp).background(if (selectionAccent == null) accent else colors.foregroundColor, CircleShape))
                             }
                         }
                     }

@@ -124,4 +124,28 @@ class StreakCartPresenterTest : BaseUnitTest() {
         assertNull(weekSlice.latestStreak)
         assertTrue(weekSlice.bestStreaks.isEmpty())
     }
+
+    @Test
+    fun calendarQuarterAndYearKeepCrossingStreaksAndRankEqualLengthsByRecency() {
+        val crossing = Streak(LocalDate(2025, 12, 31), LocalDate(2026, 1, 1))
+        val later = (1..24).map { index ->
+            val start = LocalDate(2026, 1, 3).plus(index * 3)
+            Streak(start, start.plus(1))
+        }
+        val state = StreakCardState(
+            color = PaletteColor(1),
+            latestStreak = later.last(),
+            bestStreaks = listOf(crossing),
+            theme = LightTheme(),
+            allStreaks = listOf(crossing) + later,
+            today = LocalDate(2026, 3, 31)
+        )
+
+        assertEquals(later.dropLast(1).takeLast(20).reversed(), state.forPeriod(StreakPeriod.QUARTER, 20).bestStreaks)
+        assertEquals(later.dropLast(1).takeLast(10).reversed(), state.forPeriod(StreakPeriod.YEAR, 10).bestStreaks)
+        val boundary = state.copy(latestStreak = crossing, bestStreaks = emptyList(), allStreaks = listOf(crossing))
+        assertEquals(crossing, boundary.forPeriod(StreakPeriod.YEAR).latestStreak)
+        assertEquals(crossing, boundary.forPeriod(StreakPeriod.QUARTER).latestStreak)
+        assertNull(boundary.copy(today = LocalDate(2026, 4, 1)).forPeriod(StreakPeriod.QUARTER).latestStreak)
+    }
 }

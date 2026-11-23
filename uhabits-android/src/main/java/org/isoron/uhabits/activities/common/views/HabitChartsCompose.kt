@@ -6,6 +6,27 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.roundToInt
+import org.isoron.uhabits.compose.LocalUHabitComposeColors
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -20,6 +41,8 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import org.isoron.platform.time.DayOfWeek
@@ -149,14 +172,16 @@ fun ScoreChartCanvas(
 }
 
 @Composable
-fun FrequencyChartCanvas(
+internal fun FrequencyChartCanvas(
     frequency: Map<LocalDate, Array<Int>>,
     isNumerical: Boolean,
     firstWeekday: DayOfWeek,
     primaryColor: Int,
     textColor: Int,
     gridColor: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isParentScrolling: Boolean = false,
+    markerLabel: ((FrequencyChartRenderer.Marker) -> String)? = null
 ) {
     val renderer = remember { FrequencyChartRenderer() }
     val maxFreq = remember(frequency) { FrequencyChartRenderer.computeMaxFreq(frequency) }
@@ -167,37 +192,99 @@ fun FrequencyChartCanvas(
         scope.launch(start = CoroutineStart.UNDISPATCHED) { scrollState.snapBy(delta) }
     }
 
-    Canvas(
-        modifier = modifier
-            .clipToBounds()
-            .onSizeChanged { size ->
-                if (size.width > 0 && size.height > 0) {
-                    val bucketPx = renderer.updateSize(size.width, size.height)
-                    scrollState.updateBucketSize(bucketPx)
+    var selected by remember(frequency, firstWeekday) { mutableStateOf<FrequencyChartRenderer.Marker?>(null) }
+    LaunchedEffect(isParentScrolling) {
+        if (isParentScrolling) selected = null
+    }
+    val tooltipGap = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
+    val tooltipColors = if (markerLabel != null) LocalUHabitComposeColors.current else null
+
+    val tooltipLabel = selected?.let { markerLabel?.invoke(it) }
+    Box(if (tooltipLabel == null) modifier else modifier.semantics { contentDescription = tooltipLabel }) {
+        Canvas(
+            modifier = Modifier.matchParentSize()
+                .clipToBounds()
+                .onSizeChanged { size ->
+                    if (size.width > 0 && size.height > 0) {
+                        val bucketPx = renderer.updateSize(size.width, size.height)
+                        scrollState.updateBucketSize(bucketPx)
+                    }
                 }
+                .then(if (markerLabel == null) Modifier else Modifier.pointerInput(frequency, firstWeekday) {
+                    detectTapGestures(onTap = { point ->
+                        selected = renderer.markerAt(point.x, point.y, frequency, scrollState.dataOffset, firstWeekday)
+                    })
+                })
+                .then(if (markerLabel == null) Modifier else Modifier.pointerInput(frequency, firstWeekday) {
+                    fun select(point: androidx.compose.ui.geometry.Offset) {
+                        selected = renderer.markerAt(point.x, point.y, frequency, scrollState.dataOffset, firstWeekday)
+                    }
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = ::select,
+                        onDragEnd = { selected = null },
+                        onDragCancel = { selected = null },
+                        onDrag = { change, _ -> select(change.position) }
+                    )
+                })
+                .draggable(
+                    state = draggableState,
+                    orientation = Orientation.Horizontal,
+                    reverseDirection = false,
+                    onDragStarted = { selected = null; scrollState.stop() },
+                    onDragStopped = { velocity -> scrollState.fling(velocity, decay) }
+                )
+        ) {
+            drawIntoCanvas { canvas ->
+                renderer.draw(
+                    canvas = canvas.nativeCanvas,
+                    width = size.width.toInt(),
+                    height = size.height.toInt(),
+                    frequency = frequency,
+                    maxFreq = maxFreq,
+                    dataOffset = scrollState.dataOffset,
+                    firstWeekday = firstWeekday,
+                    isNumerical = isNumerical,
+                    primaryColor = primaryColor,
+                    textColor = textColor,
+                    gridColor = gridColor
+                )
             }
-            .draggable(
-                state = draggableState,
-                orientation = Orientation.Horizontal,
-                reverseDirection = false,
-                onDragStarted = { scrollState.stop() },
-                onDragStopped = { velocity -> scrollState.fling(velocity, decay) }
-            )
-    ) {
-        drawIntoCanvas { canvas ->
-            renderer.draw(
-                canvas = canvas.nativeCanvas,
-                width = size.width.toInt(),
-                height = size.height.toInt(),
-                frequency = frequency,
-                maxFreq = maxFreq,
-                dataOffset = scrollState.dataOffset,
-                firstWeekday = firstWeekday,
-                isNumerical = isNumerical,
-                primaryColor = primaryColor,
-                textColor = textColor,
-                gridColor = gridColor
-            )
+        }
+        val marker = selected
+        if (marker != null && tooltipLabel != null && tooltipColors != null) {
+            Popup(
+                popupPositionProvider = remember(marker, tooltipGap) {
+                    object : PopupPositionProvider {
+                        override fun calculatePosition(
+                            anchorBounds: IntRect,
+                            windowSize: IntSize,
+                            layoutDirection: LayoutDirection,
+                            popupContentSize: IntSize
+                        ): IntOffset {
+                            val x = anchorBounds.left + marker.x.roundToInt()
+                            val y = anchorBounds.top + marker.y.roundToInt()
+                            val right = x + tooltipGap
+                            val left = x - tooltipGap - popupContentSize.width
+                            val above = y - tooltipGap - popupContentSize.height
+                            return IntOffset(
+                                (if (right + popupContentSize.width <= windowSize.width) right else left)
+                                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+                                (if (above >= 0) above else y + tooltipGap)
+                                    .coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+                            )
+                        }
+                    }
+                },
+                onDismissRequest = { selected = null }
+            ) {
+                Text(
+                    text = tooltipLabel,
+                    color = tooltipColors.foregroundColor,
+                    modifier = Modifier.background(tooltipColors.dialogSurfaceColor, RoundedCornerShape(8.dp))
+                        .border(1.dp, tooltipColors.dialogBorderColor, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }
@@ -229,5 +316,5 @@ fun StreakChartCanvas(
                 filledTextColor = filledTextColor
             )
         }
-    }
+}
 }

@@ -169,6 +169,7 @@ internal fun CompactPopupMenuContent(
     layout: CompactPopupLayout,
     spacing: CompactPopupSpacing,
     palette: SettingsThemePalette,
+    selectionAccent: Int? = null,
     onItemClick: (Int) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -188,7 +189,10 @@ internal fun CompactPopupMenuContent(
                     )
                     is CompactPopupRow.Item -> {
                         val selection = if (row.selected) {
-                            Modifier.background(Color(palette.divider), RoundedCornerShape(spacing.selectedRadius.toDp()))
+                            Modifier.background(
+                                selectionAccent?.let { Color(it).copy(alpha = 0.16f) } ?: Color(palette.divider),
+                                RoundedCornerShape(spacing.selectedRadius.toDp())
+                            )
                         } else Modifier
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = spacing.itemMargin.toDp()).height(row.height.toDp())

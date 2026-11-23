@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,15 +43,10 @@ fun UHabitSectionHeader(
     colors: UHabitComposeColors = LocalUHabitComposeColors.current,
     fontSize: TextUnit = 15.sp,
     bottomPadding: Dp = 12.dp,
-    trailing: (@Composable () -> Unit)? = null
+    trailing: (@Composable () -> Unit)? = null,
+    wrapTrailing: Boolean = false
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(bottom = bottomPadding),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    val titleContent: @Composable () -> Unit = {
         BasicText(
             text = title,
             style = TextStyle(
@@ -60,8 +56,40 @@ fun UHabitSectionHeader(
                 letterSpacing = 0.15.sp
             )
         )
-        if (trailing != null) {
-            trailing()
+    }
+    val headerModifier = modifier.fillMaxWidth().padding(bottom = bottomPadding)
+    if (trailing != null && wrapTrailing) {
+        Layout(
+            modifier = headerModifier,
+            content = {
+                titleContent()
+                Box { trailing() }
+            }
+        ) { measurables, constraints ->
+            val available = constraints.copy(minWidth = 0, minHeight = 0)
+            val label = measurables[0].measure(available)
+            val actions = measurables[1].measure(available)
+            val width = constraints.maxWidth
+            val fits = label.width + 8.dp.roundToPx() + actions.width <= width
+            val rowHeight = maxOf(label.height, actions.height)
+            val gap = 4.dp.roundToPx()
+            val height = if (fits) rowHeight else label.height + gap + actions.height
+            layout(width, height) {
+                label.placeRelative(0, if (fits) (rowHeight - label.height) / 2 else 0)
+                actions.placeRelative(
+                    width - actions.width,
+                    if (fits) (rowHeight - actions.height) / 2 else label.height + gap
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = headerModifier,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            titleContent()
+            trailing?.invoke()
         }
     }
 }

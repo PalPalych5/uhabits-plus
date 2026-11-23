@@ -111,6 +111,7 @@ object CompactPopupMenu {
         verticalOffsetDp: Int = 4,
         anchorRectOnScreen: Rect? = null,
         onDismiss: (() -> Unit)? = null,
+        selectionAccent: Int? = null,
         onItemClick: (Int) -> Unit,
     ) {
         val context = anchor.context
@@ -124,7 +125,7 @@ object CompactPopupMenu {
         }
         val viewModels = anchor.findViewTreeViewModelStoreOwner() ?: context.findOwner<ViewModelStoreOwner>()
         val palette = CustomDialogs.resolvePalette(context)
-        val accent = CustomDialogs.resolveAccentColor(context)
+        val accent = if (selectionAccent != null) palette.onSurface else CustomDialogs.resolveAccentColor(context)
         val destructive = MaterialColors.getColor(
             anchor,
             com.google.android.material.R.attr.colorError,
@@ -141,7 +142,7 @@ object CompactPopupMenu {
             layoutDirection = anchor.layoutDirection
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
-                CompactPopupMenuContent(layout, spacing, palette) { id ->
+                CompactPopupMenuContent(layout, spacing, palette, selectionAccent) { id ->
                     if (popup.isShowing) {
                         popup.dismiss()
                         onItemClick(id)

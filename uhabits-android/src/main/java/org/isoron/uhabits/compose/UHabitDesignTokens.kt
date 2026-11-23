@@ -171,7 +171,7 @@ object UHabitElevationAndBorders {
         if (colors.isPureBlack) {
             Color(AMOLED_DIVIDER_ARGB)
         } else {
-            Color(colors.divider).copy(alpha = 0.35f)
+            Color(colors.divider).copy(alpha = if (colors.isClassicSectionLayout) 0.20f else 0.35f)
         }
 
     /** Resolves semantic error/danger color with a safe fallback when `colors.danger == 0`. */

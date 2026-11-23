@@ -1398,4 +1398,7 @@
     <string name="task_duration_full_hm">%1$d h %2$d min</string>
     <string name="task_duration_full_h">%1$d h</string>
     <string name="task_duration_full_m">%1$d min</string>
+    <string name="streak_top_count">Top %1$d</string>
+    <string name="streak_count_all">All</string>
+    <string name="habit_picker_no_area">No area</string>
 </resources>
