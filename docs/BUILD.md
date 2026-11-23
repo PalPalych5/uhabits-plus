@@ -16,7 +16,7 @@ cd uhabits-plus
 ./gradlew :uhabits-android:assembleDebug
 ```
 
-On Windows run `gradlew.bat :uhabits-android:assembleDebug`. The debug APK is located in `uhabits-android/build/outputs/apk/debug/`. Cloning `uhabits-next-dev` requires authorized access to the private development repository (public repository references use `uhabits-plus`). A release build requires appropriate signing configuration; this project does not provide a supported signed release through these instructions.
+On Windows run `gradlew.bat :uhabits-android:assembleDebug`. The debug APK is located in `uhabits-android/build/outputs/apk/debug/`. A release build requires appropriate signing configuration; this project does not provide a supported signed release through these instructions.
 
 ## Local tests
 
