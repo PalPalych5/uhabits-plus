@@ -6,9 +6,7 @@ import android.os.Looper
 import android.util.Log
 import org.isoron.platform.io.runInTransaction
 import org.isoron.platform.time.getToday
-import org.isoron.uhabits.core.containers.ContainerId
 import org.isoron.uhabits.core.containers.HabitRef
-import org.isoron.uhabits.core.containers.facade.HabitOrganizationFacade
 import org.isoron.uhabits.core.contribution.sqlite.ContributionSchema
 import org.isoron.uhabits.core.contribution.sqlite.SQLiteContributionRepository
 import org.isoron.uhabits.core.focus.FocusSession
@@ -26,24 +24,20 @@ import org.isoron.uhabits.core.rules.*
 import org.isoron.uhabits.core.rules.sqlite.SourceRuleSchema
 import org.isoron.uhabits.core.rules.sqlite.SQLiteSourceRuleRepository
 import org.isoron.uhabits.database.AndroidDatabase
-import java.util.UUID
 
 /** Dataset-owned main-thread bridge. No repository escapes into a worker or another dataset. */
 class FocusCreditController(
     private val db: AndroidDatabase,
     private val habits: HabitList,
-    private val organization: HabitOrganizationFacade,
     private val preferences: Preferences,
     private val syncManager: org.isoron.uhabits.core.sync.SyncManager? = null,
     userTaskRepository: org.isoron.uhabits.core.userTasks.UserTaskRepository? = null,
 ) {
     private val handler = Handler(Looper.getMainLooper())
-    private val rules: SQLiteSourceRuleRepository
     private val tasks: org.isoron.uhabits.core.userTasks.UserTaskRepository
     private val attribution: SourceRuleAttributionService
     private val reconciler: FocusCreditReconciler
     private val contributions: SQLiteContributionRepository
-    val configuration: SourceRuleConfigurationService
     private val observers = linkedSetOf<() -> Unit>()
     private var disposed = false
     private var recoveryQueued = false
@@ -55,34 +49,20 @@ class FocusCreditController(
         ContributionSchema.createSchema(db)
         SourceRuleSchema.createSchema(db)
         org.isoron.uhabits.core.userTasks.sqlite.UserTaskSchema.createSchema(db)
-        rules = SQLiteSourceRuleRepository(db)
         contributions = SQLiteContributionRepository(db)
         tasks = userTaskRepository ?: org.isoron.uhabits.core.userTasks.sqlite.SQLiteUserTaskRepository(db)
-        configuration = SourceRuleConfigurationService(rules) { SourceRuleId(UUID.randomUUID().toString()) }
-        attribution = SourceRuleAttributionService(rules, contributions, sourceEligibility = { rule, fact ->
-            val queries = organization.containerQueries
-            val source = queries?.find(rule.sourceContainerId, includeDeleted = true)
-            source != null && (source.deletedAt?.let { fact.endedAt < it }
-                ?: !queries.isEffectivelyArchived(rule.sourceContainerId))
-        }, habitResolver = { ref ->
-            habits.getByUUID(ref.uuid)?.takeUnless { it.isArchived }?.let {
-                TargetHabitInfo(it.isNumerical, it.unit, it.name, it.isArchived)
-            }
-        }, taskResolver = { id -> tasks.getById(id) })
+        attribution = SourceRuleAttributionService(
+            ruleRepository = SQLiteSourceRuleRepository(db),
+            contributionRepository = contributions,
+            containerRuleAttributionEnabled = false,
+            habitResolver = { ref ->
+                habits.getByUUID(ref.uuid)?.let {
+                    TargetHabitInfo(it.isNumerical, it.unit, it.name, it.isArchived)
+                }
+            },
+            taskResolver = tasks::getById,
+        )
         reconciler = FocusCreditReconciler(SQLiteFocusSessionRepository(db), attribution)
-    }
-
-    fun configure(habit: Habit, sourceContainerId: ContainerId?, includeDescendants: Boolean) {
-        check(!disposed)
-        if (sourceContainerId != null) {
-            require(!habit.isArchived)
-            require(organization.containerQueries?.find(sourceContainerId) != null)
-            require(organization.containerQueries?.isEffectivelyArchived(sourceContainerId) != true)
-        }
-        configuration.configure(HabitRef(requireNotNull(habit.uuid)),
-            TargetHabitInfo(habit.isNumerical, habit.unit, habit.name), sourceContainerId,
-            includeDescendants, System.currentTimeMillis())
-        notifyChanged()
     }
 
     fun goalProgress(habit: Habit): EffectiveHabitGoal {
@@ -153,7 +133,6 @@ class FocusCreditController(
                 notifyChanged()
             } else {
                 runCatching {
-                    closeUnavailableRules()
                     facts.forEach { fact ->
                         runCatching {
                             val outcomes = reconciler.reconcileSession(fact.id, System.currentTimeMillis(), isLiveCapture = false)
@@ -186,7 +165,6 @@ class FocusCreditController(
         override fun run() {
             if (disposed) return
             try {
-                closeUnavailableRules()
                 val page = reconciler.processPage(cursor, 50, System.currentTimeMillis())
                 cursor = page.nextCursor
                 if (page.created > 0) notifyChanged()
@@ -209,19 +187,6 @@ class FocusCreditController(
                     .onFailure { Log.w(TAG, "Focus credit awaits next reopen", it) }
             }
             notifyChanged()
-        }
-    }
-
-    /** Archive/delete ends future policy; durable attribution and rule identity remain. */
-    private fun closeUnavailableRules() {
-        val now = System.currentTimeMillis()
-        rules.getAll().filter { it.isActive }.forEach { rule ->
-            val source = organization.containerQueries
-            if (source?.find(rule.sourceContainerId) == null ||
-                source.isEffectivelyArchived(rule.sourceContainerId) ||
-                habits.getByUUID(rule.targetHabit.uuid)?.isArchived != false) {
-                rules.remove(rule.id, now)
-            }
         }
     }
 

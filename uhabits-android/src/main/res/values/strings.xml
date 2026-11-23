@@ -1038,7 +1038,6 @@
     <string name="habit_color_palette_prefix">Palette #%1$d</string>
     <string name="habit_form_section_focus_reminders">Focus &amp; Reminders</string>
     <string name="reminder_days">Reminder days</string>
-    <string name="focus_credit_descendants_summary">Count sessions from subsections</string>
     <string name="habit_notes_placeholder">Additional rules, motives, instructions…</string>
     <string name="timer_tap_to_configure">Tap to configure</string>
     <string name="settings_dev_experimental">Experimental features</string>

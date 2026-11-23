@@ -12,7 +12,6 @@ import org.isoron.uhabits.core.models.sqlite.SQLModelFactory
 import org.isoron.uhabits.core.containers.*
 import org.isoron.uhabits.core.focus.*
 import org.isoron.uhabits.core.focus.sqlite.*
-import org.isoron.uhabits.core.rules.*
 import org.isoron.uhabits.core.rules.sqlite.*
 import org.isoron.uhabits.core.contribution.sqlite.*
 import org.isoron.uhabits.core.userTasks.*
@@ -160,12 +159,8 @@ object DemoDataGenerator {
                     sortOrder = i, createdAt = created, updatedAt = referenceDate.unixTime + 23 * 3600000L)
                     .also { component.userTaskRepository.save(it) }
             }
-            FocusSessionSchema.createSchema(db); SourceRuleSchema.createSchema(db); ContributionSchema.createSchema(db)
-            val ruleRepo = SQLiteSourceRuleRepository(db)
+            FocusSessionSchema.createSchema(db); ContributionSchema.createSchema(db)
             val focusRepo = SQLiteFocusSessionRepository(db)
-            val target = HabitRef(habits[18].uuid!!)
-            ruleRepo.record(SourceRule(SourceRuleId("qa-study-focus"), sourceContainerId = containers[0], targetHabit = target, effectiveFrom = created, createdAt = created, updatedAt = created))
-            val attribution = SourceRuleAttributionService(ruleRepo, SQLiteContributionRepository(db), habitResolver = { ref -> habits.firstOrNull { it.uuid == ref.uuid }?.let { TargetHabitInfo(it.isNumerical, it.unit, it.name) } })
             for (i in 0 until 64) {
                 val task = tasks[i % 72]
                 val start = referenceDate.minus(i % 45 + 1).unixTime + (9 + i % 7) * 3600000L
@@ -181,7 +176,7 @@ object DemoDataGenerator {
                                 }
                             }).toString()
                     })
-                focusRepo.record(sessionFact); attribution.attributeSession(sessionFact)
+                focusRepo.record(sessionFact)
             }
             db.setTransactionSuccessful()
         } catch (failure: Throwable) {

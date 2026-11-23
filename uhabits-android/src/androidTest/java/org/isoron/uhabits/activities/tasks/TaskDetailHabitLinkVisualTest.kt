@@ -4,6 +4,7 @@ package org.isoron.uhabits.activities.tasks
 
 import android.content.Intent
 import android.os.SystemClock
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -13,8 +14,13 @@ import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.isoron.uhabits.HabitsApplication
+import org.isoron.uhabits.R
+import org.isoron.uhabits.activities.habits.edit.EditHabitActivity
+import org.isoron.uhabits.activities.habits.show.ShowHabitActivity
 import org.isoron.uhabits.activities.main.MainActivity
 import org.isoron.uhabits.activities.main.MainDestination
+import org.isoron.uhabits.core.containers.HabitRef
+import org.isoron.uhabits.core.contribution.sqlite.SQLiteContributionRepository
 import org.isoron.uhabits.core.focus.FocusSession
 import org.isoron.uhabits.core.focus.FocusSessionId
 import org.isoron.uhabits.core.focus.FocusSessionSource
@@ -24,9 +30,10 @@ import org.isoron.uhabits.core.models.Habit
 import org.isoron.uhabits.core.models.HabitType
 import org.isoron.uhabits.core.models.NumericalHabitType
 import org.isoron.uhabits.core.models.PaletteColor
-import org.isoron.uhabits.core.timer.TimerMode
+import org.isoron.uhabits.core.rules.HabitTimeValueConverter
 import org.isoron.uhabits.core.ui.ThemeSwitcher
 import org.isoron.uhabits.core.userTasks.TaskId
+import org.isoron.uhabits.intents.IntentFactory
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -190,20 +197,41 @@ class TaskDetailHabitLinkVisualTest {
                         openSheet(controller, taskInteractive.id)
                         openHabitPicker()
                         requireNotNull(device.wait(Until.findObject(By.text("Глубокая работа (мин)")), 5_000)).click()
-                        assertLinkedHabit(HABIT_WORK, true)
+                        assertLinkedHabit(HABIT_WORK, false)
                         val workHabit = component.habitList.first { it.name == HABIT_WORK }
-                        await { taskRepo.getById(taskInteractive.id)?.linkedHabitUuid == workHabit.uuid }
-                        val originalBoundary = requireNotNull(taskRepo.getById(taskInteractive.id)?.habitLinkEffectiveFrom)
+                        await {
+                            val saved = taskRepo.getById(taskInteractive.id)
+                            saved != null && saved.linkedHabitUuid == workHabit.uuid && !saved.habitTimeAccrualEnabled
+                        }
                         capture("06-interactive-linked-after-picker")
 
                         device.revealTaskDetailControl("taskDetailHabitAccrual").click()
-                        assertLinkedHabit(HABIT_WORK, false)
-                        await { taskRepo.getById(taskInteractive.id)?.habitTimeAccrualEnabled == false }
-                        device.revealTaskDetailControl("taskDetailHabitAccrual").click()
                         assertLinkedHabit(HABIT_WORK, true)
                         await { taskRepo.getById(taskInteractive.id)?.habitTimeAccrualEnabled == true }
-                        assertTrue(requireNotNull(taskRepo.getById(taskInteractive.id)?.habitLinkEffectiveFrom) >= originalBoundary)
+                        val originalBoundary = requireNotNull(taskRepo.getById(taskInteractive.id)?.habitLinkEffectiveFrom)
+                        capture("06b-explicit-accrual-enabled")
 
+                        finishFocusFromTaskEditor(controller, taskInteractive.id, workHabit, originalBoundary)
+                        dismissSheet(controller)
+                        openSheet(controller, taskInteractive.id)
+                        assertLinkedHabit(HABIT_WORK, true)
+                        assertEquals(originalBoundary, taskRepo.getById(taskInteractive.id)?.habitLinkEffectiveFrom)
+                        capture("06e-task-link-after-reopen")
+
+                        openHabitPicker(changing = true)
+                        requireNotNull(device.wait(Until.findObject(By.text("Глубокая работа (мин)")), 5_000)).click()
+                        assertLinkedHabit(HABIT_WORK, true)
+                        assertEquals(originalBoundary, taskRepo.getById(taskInteractive.id)?.habitLinkEffectiveFrom)
+
+                        openHabitPicker(changing = true)
+                        requireNotNull(device.wait(Until.findObject(By.text("Английский язык (минуты)")), 5_000)).click()
+                        assertLinkedHabit(HABIT_ENGLISH, false)
+                        await {
+                            val saved = taskRepo.getById(taskInteractive.id)
+                            saved != null &&
+                                saved.linkedHabitUuid == component.habitList.first { it.name == HABIT_ENGLISH }.uuid &&
+                                !saved.habitTimeAccrualEnabled
+                        }
                         device.revealTaskDetailControl("taskDetailHabitUnlink").click()
                         device.revealTaskDetailControl("taskDetailHabitLink")
                         assertFalse(device.hasObject(By.res("taskDetailLinkedHabit")))
@@ -212,6 +240,7 @@ class TaskDetailHabitLinkVisualTest {
                             task.linkedHabitUuid == null && !task.habitTimeAccrualEnabled && task.habitLinkEffectiveFrom == null
                         }
                         dismissSheet(controller)
+                        captureHabitScreens(workHabit)
                     }
                     phase.startsWith("dark") -> {
                         openSheet(controller, taskLinkedAccrual.id)
@@ -270,6 +299,83 @@ class TaskDetailHabitLinkVisualTest {
                 component.preferences.theme = oldTheme
                 component.preferences.isPureBlackEnabled = oldBlack
             }
+        }
+    }
+
+    private fun finishFocusFromTaskEditor(
+        controller: QaActivityController,
+        taskId: TaskId,
+        habit: Habit,
+        effectiveFrom: Long,
+    ) {
+        val focusRepo = SQLiteFocusSessionRepository(component.db)
+        val contributionRepo = SQLiteContributionRepository(component.db)
+        val target = HabitRef(requireNotNull(habit.uuid))
+        val creditController = requireNotNull(component.focusCreditController)
+        val manager = component.timerSessionManager
+        val recordedIds = focusRepo.getAll().mapTo(mutableSetOf()) { it.id }
+        val before = creditController.goalProgress(habit).value.contributionValue
+        val taskDurationBefore = focusRepo.getTotalDurationByTask(taskId)
+        lateinit var startLabel: String
+        lateinit var finishLabel: String
+        controller.onActivity {
+            startLabel = it.getString(R.string.timer_start)
+            finishLabel = it.getString(R.string.timer_finish)
+        }
+
+        device.revealTaskDetailControl("taskDetailFocus", Direction.UP).click()
+        requireNotNull(device.wait(Until.findObject(By.desc(startLabel)), 5_000)).click()
+        await { manager.snapshot().isRunning }
+        SystemClock.sleep(60_000)
+        capture("06c-focus-session-running")
+        requireNotNull(device.wait(Until.findObject(By.desc(finishLabel)), 5_000)).click()
+        val taskFacts = { focusRepo.getAll().filter { it.taskId == taskId && it.id !in recordedIds } }
+        await { taskFacts().isNotEmpty() }
+        val fact = taskFacts().single()
+        assertTrue("A session started after enabling the link", fact.startedAt >= effectiveFrom)
+        assertTrue("The actual timer must measure at least a minute", fact.durationMs >= 60_000)
+        val expected = HabitTimeValueConverter.convertFocusDurationToHabitValue(fact.durationMs)
+        val credits = { contributionRepo.getByHabit(target).filter { it.sourceId == fact.id.value } }
+        val credit = credits().single()
+        assertEquals(expected, credit.contributedValue)
+        assertNull("An explicit task link has no container rule provenance", credit.sourceRuleId)
+        assertEquals(before + expected, creditController.goalProgress(habit).value.contributionValue)
+        assertEquals(taskDurationBefore + fact.durationMs, focusRepo.getTotalDurationByTask(taskId))
+        capture("06d-focus-session-finished")
+
+        controller.onActivity { activity ->
+            manager.finishCurrent()
+            (tasks(activity).childFragmentManager.findFragmentByTag(TaskFocusBottomSheet.TAG) as? TaskFocusBottomSheet)?.dismiss()
+        }
+        idle()
+        assertEquals(listOf(fact.id), taskFacts().map { it.id })
+        assertEquals(listOf(credit), credits())
+        assertEquals(before + expected, creditController.goalProgress(habit).value.contributionValue)
+        instrumentation.sendStatus(0, android.os.Bundle().apply {
+            putString("stream", "\nTask/habit credit: ${fact.durationMs} ms; ${credit.contributedValue}/1000 min; ${credits().size} Contribution\n")
+        })
+    }
+
+    private fun captureHabitScreens(habit: Habit) {
+        val intents = IntentFactory()
+        ActivityScenario.launch<ShowHabitActivity>(intents.startShowHabitActivity(context, habit)).use {
+            assertTrue(device.wait(Until.hasObject(By.text(habit.name)), 5_000))
+            capture("06f-habit-progress")
+        }
+        ActivityScenario.launch<EditHabitActivity>(intents.startEditActivity(context, habit)).use { scenario ->
+            var timerLabel = ""
+            scenario.onActivity { timerLabel = it.getString(R.string.habit_timer) }
+            val timer = By.text(timerLabel)
+            for (step in 1..8) {
+                if (device.hasObject(timer)) break
+                device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4,
+                    device.displayWidth / 2, device.displayHeight / 3, 30)
+                idle()
+            }
+            assertTrue("Habit editor must keep its independent timer setting", device.hasObject(timer))
+            assertFalse(device.hasObject(By.textContains("Расширенный учёт фокуса")))
+            assertFalse(device.hasObject(By.textContains("Advanced focus credit")))
+            capture("06g-habit-editor-timer")
         }
     }
 
@@ -435,14 +541,21 @@ class TaskDetailHabitLinkVisualTest {
         ))
     }
 
-    private fun openHabitPicker() {
-        device.revealTaskDetailControl("taskDetailHabitLink").click()
+    private fun openHabitPicker(changing: Boolean = false) {
+        if (changing) {
+            device.revealTaskDetailControl("taskDetailLinkedHabit", Direction.UP)
+            requireNotNull(device.wait(Until.findObject(By.text("Сменить")), 5_000)).click()
+        } else {
+            device.revealTaskDetailControl("taskDetailHabitLink").click()
+        }
         assertTrue("Habit picker must open", device.wait(Until.hasObject(By.text("Выберите привычку")), 5_000))
     }
 
     private fun assertPickerCancel() {
-        val cancel = requireNotNull(device.findObject(By.res("android:id/button2")))
-        assertTrue("Picker cancel must be localized, actual='${cancel.text}'", cancel.text.equals("Отмена", ignoreCase = true))
+        assertTrue("Compose picker must show the localized Cancel action", device.wait(
+            Until.hasObject(By.text(java.util.regex.Pattern.compile("Отмена", java.util.regex.Pattern.CASE_INSENSITIVE))),
+            5_000,
+        ))
     }
 
     private fun assertLinkedHabit(expected: String, accrual: Boolean) {

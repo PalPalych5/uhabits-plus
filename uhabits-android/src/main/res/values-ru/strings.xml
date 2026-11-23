@@ -1054,7 +1054,6 @@
     <string name="habit_color_palette_prefix">Палитра #%1$d</string>
     <string name="habit_form_section_focus_reminders">Фокус и напоминания</string>
     <string name="reminder_days">Дни напоминания</string>
-    <string name="focus_credit_descendants_summary">Учитывать сессии из дочерних разделов</string>
     <string name="habit_notes_placeholder">Дополнительные правила, мотивы, инструкции…</string>
     <string name="timer_tap_to_configure">Нажмите, чтобы настроить</string>
     <string name="skip_day">Пропустить</string>

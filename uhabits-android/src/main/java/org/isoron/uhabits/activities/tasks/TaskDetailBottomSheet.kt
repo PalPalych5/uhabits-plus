@@ -793,12 +793,13 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
             onNeutral = if (selectedLinkedHabitUuid != null) { { unlinkHabit() } } else null
         ) { which ->
             if (HabitsApplication.component !== launchComponent || taskDeleted) return@showSingleChoiceDialog
-            val chosen = eligibleHabits[which]
+            val chosen = launchComponent.habitList.getByUUID(eligibleHabits[which].uuid)
+                ?.takeIf { !it.isArchived && isCompatibleHabit(it) } ?: return@showSingleChoiceDialog
             val habitChanged = chosen.uuid != selectedLinkedHabitUuid
             selectedLinkedHabitUuid = chosen.uuid
-            selectedHabitTimeAccrualEnabled = true
-            if (habitChanged || selectedHabitLinkEffectiveFrom == null) {
-                selectedHabitLinkEffectiveFrom = System.currentTimeMillis()
+            if (habitChanged) {
+                selectedHabitTimeAccrualEnabled = false
+                selectedHabitLinkEffectiveFrom = null
             }
             updateUiState()
             if (!isCreateMode) {
@@ -1097,10 +1098,8 @@ class TaskDetailBottomSheet : BottomSheetDialogFragment() {
         const val ARG_TASK_ID = "task_id"
         const val ARG_TASK_DRAFT = "task_draft"
 
-        val MINUTE_UNITS = setOf("min", "mins", "minute", "minutes", "min.", "мин", "минута", "минуты", "минут", "мин.")
-
         fun isCompatibleHabit(habit: org.isoron.uhabits.core.models.Habit): Boolean {
-            return habit.isNumerical && habit.unit.trim().lowercase() in MINUTE_UNITS
+            return habit.isNumerical && org.isoron.uhabits.core.rules.HabitTimeValueConverter.normalizeUnitKey(habit.unit) == "minute"
         }
 
         fun getCancelButtonText(context: android.content.Context): String {

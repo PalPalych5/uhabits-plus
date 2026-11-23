@@ -67,6 +67,7 @@ class SourceRuleAttributionService(
     private val contributionRepository: ContributionRepository,
     private val sourceEligibility: ((SourceRule, FocusSession) -> Boolean)? = null,
     private val taskResolver: ((TaskId) -> UserTask?)? = null,
+    private val containerRuleAttributionEnabled: Boolean = true,
     private val habitResolver: ((HabitRef) -> TargetHabitInfo?)? = null,
 ) {
 
@@ -92,6 +93,8 @@ class SourceRuleAttributionService(
         if (session.habit != null) {
             return attributeDirectHabitSession(session, now)
         }
+
+        if (!containerRuleAttributionEnabled) return emptyList()
 
         // Ended rules remain recoverable for work committed during their immutable interval.
         // A legacy disabled rule without an end timestamp has no invented interval history.
@@ -368,16 +371,18 @@ class SourceRuleAttributionService(
             }
         }
 
-        val activeRules = ruleRepository.getAll(includeRemoved = true).filter { it.isEnabled && it.targetHabit == targetHabit }
-        val matchingRule = activeRules.filter { rule ->
-            HistoricalContainerMatcher.matches(rule, session) &&
-                session.endedAt >= rule.effectiveFrom &&
-                (rule.removedAt == null || session.endedAt < rule.removedAt) &&
-                (sourceEligibility?.invoke(rule, session) != false)
-        }.minWithOrNull(
-            compareByDescending<SourceRule> { it.sourceContainerId == session.containerId }
-                .thenBy { it.id.value }
-        )
+        val matchingRule = if (containerRuleAttributionEnabled) {
+            ruleRepository.getAll(includeRemoved = true).filter { rule ->
+                rule.isEnabled && rule.targetHabit == targetHabit &&
+                    HistoricalContainerMatcher.matches(rule, session) &&
+                    session.endedAt >= rule.effectiveFrom &&
+                    (rule.removedAt == null || session.endedAt < rule.removedAt) &&
+                    (sourceEligibility?.invoke(rule, session) != false)
+            }.minWithOrNull(
+                compareByDescending<SourceRule> { it.sourceContainerId == session.containerId }
+                    .thenBy { it.id.value }
+            )
+        } else null
 
         val habitValue = HabitTimeValueConverter.convertFocusDurationToHabitValue(session.durationMs)
         val contributionId = deterministicContributionId(session.id.value, targetHabit.uuid)

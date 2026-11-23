@@ -65,10 +65,6 @@
         <FrameLayout android:id="@+id/timerEnabledOuterBox" android:layout_width="wrap_content" android:layout_height="wrap_content">
             <androidx.appcompat.widget.SwitchCompat android:id="@+id/timerEnabledSwitch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
         </FrameLayout>
-        <FrameLayout android:id="@+id/focusCreditOuterBox" android:layout_width="wrap_content" android:layout_height="wrap_content">
-            <TextView android:id="@+id/focusSourcePicker" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-            <androidx.appcompat.widget.SwitchCompat android:id="@+id/focusDescendantsSwitch" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-        </FrameLayout>
         <TextView android:id="@+id/reminderTimePicker" android:layout_width="wrap_content" android:layout_height="wrap_content" />
         <View android:id="@+id/reminderDivider" android:layout_width="wrap_content" android:layout_height="wrap_content" />
         <TextView android:id="@+id/reminderDatePicker" android:layout_width="wrap_content" android:layout_height="wrap_content" />

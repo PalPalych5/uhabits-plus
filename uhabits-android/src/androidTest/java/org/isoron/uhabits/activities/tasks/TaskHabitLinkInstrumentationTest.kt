@@ -13,6 +13,9 @@ import org.isoron.uhabits.HabitsDatabaseOpener
 import org.isoron.uhabits.R
 import org.isoron.uhabits.database.AndroidDatabase
 import org.isoron.uhabits.core.containers.HabitRef
+import org.isoron.uhabits.core.contribution.Contribution
+import org.isoron.uhabits.core.contribution.ContributionId
+import org.isoron.uhabits.core.contribution.ContributionSourceType
 import org.isoron.uhabits.core.contribution.sqlite.SQLiteContributionRepository
 import org.isoron.uhabits.core.focus.FocusSession
 import org.isoron.uhabits.core.focus.FocusSessionId
@@ -24,6 +27,9 @@ import org.isoron.uhabits.core.models.Habit
 import org.isoron.uhabits.core.models.HabitType
 import org.isoron.uhabits.core.models.NumericalHabitType
 import org.isoron.uhabits.core.models.PaletteColor
+import org.isoron.uhabits.core.rules.SourceRule
+import org.isoron.uhabits.core.rules.SourceRuleId
+import org.isoron.uhabits.core.rules.sqlite.SQLiteSourceRuleRepository
 import org.isoron.uhabits.core.timer.TimerMode
 import org.isoron.uhabits.core.userTasks.TaskId
 import org.isoron.uhabits.core.userTasks.UserTask
@@ -544,6 +550,52 @@ class TaskHabitLinkInstrumentationTest {
         } finally {
             listOf(dbFile, File(dbFile.path + "-wal"), File(dbFile.path + "-shm"), File(dbFile.path + "-journal")).forEach { it.delete() }
         }
+    }
+
+    @Test
+    fun testLegacyRuleCannotCreditContainerSessionsButKeepsPriorCredit() {
+        val habit = createMinuteHabit("Legacy rule target")
+        val source = component.organizationFacade.createContainer("Legacy source").getOrThrow()
+        val target = HabitRef(requireNotNull(habit.uuid))
+        val now = System.currentTimeMillis()
+        val rules = SQLiteSourceRuleRepository(component.db)
+        val credits = SQLiteContributionRepository(component.db)
+        val facts = SQLiteFocusSessionRepository(component.db)
+        val rule = SourceRule(
+            SourceRuleId("closed-path-fixture"), sourceContainerId = source.id, targetHabit = target,
+            effectiveFrom = now - 180_000, createdAt = now - 180_000, updatedAt = now - 180_000,
+        )
+        rules.record(rule)
+        val oldFact = FocusSession(
+            FocusSessionId("old-container-fact"), now - 120_000, now - 60_000, 60_000,
+            containerId = source.id, source = FocusSessionSource.TIMER, createdAt = now, updatedAt = now,
+        )
+        facts.record(oldFact)
+        val oldCredit = Contribution(
+            ContributionId("old-container-credit"), target, ContributionSourceType.FOCUS_SESSION,
+            oldFact.id.value, 1000, oldFact.endedAt, now, now, sourceRuleId = rule.id,
+        )
+        credits.record(oldCredit)
+        assertEquals(1, rules.getActiveRules().count { it.targetHabit == target })
+
+        val controller = requireNotNull(component.focusCreditController)
+        val manager = component.timerSessionManager
+        onMain {
+            manager.resetCurrent()
+            assertTrue(manager.startContainer(source.id))
+        }
+        Thread.sleep(4_000)
+        onMain { manager.finishCurrent() }
+        val newFact = facts.getAll().single { it.containerId == source.id && it.id != oldFact.id }
+        assertTrue("Sphere time remains available to statistics", newFact.durationMs > 0)
+        assertEquals(listOf(oldCredit), credits.getByHabit(target))
+
+        onMain { controller.startRecovery() }
+        instrumentation.waitForIdleSync()
+        assertEquals(1, rules.getActiveRules().count { it.targetHabit == target })
+        assertEquals(listOf(oldCredit), credits.getByHabit(target))
+        assertNotNull(facts.getById(oldFact.id))
+        assertNotNull(facts.getById(newFact.id))
     }
 
     @Test

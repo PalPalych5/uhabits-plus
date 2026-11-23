@@ -42,7 +42,6 @@ import org.isoron.uhabits.core.commands.EditHabitCommand
 import org.isoron.uhabits.core.commands.EditHabitGoalCommand
 import org.isoron.uhabits.core.commands.GoalApplyScope
 import org.isoron.uhabits.core.containers.ContainerId
-import org.isoron.uhabits.core.containers.HabitRef
 import org.isoron.uhabits.core.containers.IconRef
 import org.isoron.uhabits.core.containers.facade.HabitOrganizationFacade
 import org.isoron.uhabits.core.containers.facade.OrganizationAuthorityMode
@@ -56,7 +55,6 @@ import org.isoron.uhabits.core.models.PaletteColor
 import org.isoron.uhabits.core.models.Reminder
 import org.isoron.uhabits.core.models.WeekdayList
 import org.isoron.uhabits.core.models.isMinuteUnit
-import org.isoron.uhabits.core.rules.HabitTimeValueConverter
 import org.isoron.uhabits.databinding.ActivityEditHabitBinding
 import org.isoron.uhabits.utils.dismissCurrentAndShow
 
@@ -196,23 +194,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             if (::formState.isInitialized) formState.containerId = value
         }
 
-    var focusSourceContainerId: String? = null
-        get() = if (::formState.isInitialized) formState.focusSourceContainerId else field
-        set(value) {
-            field = value
-            if (::formState.isInitialized) {
-                formState.focusSourceContainerId = value
-                updateFocusSourceDisplayName()
-            }
-        }
-
-    var focusIncludeDescendants: Boolean = true
-        get() = if (::formState.isInitialized) formState.focusIncludeDescendants else field
-        set(value) {
-            field = value
-            if (::formState.isInitialized) formState.focusIncludeDescendants = value
-        }
-
     var iconRef: IconRef = IconRef.None
         get() = if (::formState.isInitialized) formState.iconRef else field
         set(value) {
@@ -284,10 +265,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
                 iconRef = facade.getHabitVisualIdentity(habit.uuid ?: "")?.iconRef ?: IconRef.None
             }
             hasIndividualColor = true
-            component.focusCreditController?.configuration?.current(HabitRef(habit.uuid!!))?.let {
-                focusSourceContainerId = it.sourceContainerId.value
-                focusIncludeDescendants = it.includeDescendants
-            }
             habit.reminder?.let {
                 reminderHour = it.hour
                 reminderMin = it.minute
@@ -336,8 +313,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             val savedBlockId = state.getLong("blockId", -1L)
             blockId = if (savedBlockId == -1L) null else savedBlockId
             containerId = state.getString("containerId")
-            focusSourceContainerId = state.getString("focusSourceContainerId")
-            focusIncludeDescendants = state.getBoolean("focusIncludeDescendants", true)
             iconRef = IconRef.fromString(state.getString("iconRef"))
             hasIndividualColor = state.getBoolean("hasIndividualColor", habitId >= 0)
             createArchived = state.getBoolean("createArchived", false)
@@ -384,14 +359,11 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             initialBlockId = blockId,
             initialContainerId = containerId,
             initialTimerEnabled = timerEnabled,
-            initialFocusSourceContainerId = focusSourceContainerId,
-            initialFocusIncludeDescendants = focusIncludeDescendants,
             initialReminderHour = reminderHour,
             initialReminderMin = reminderMin,
             initialReminderDays = reminderDays,
             initialCreateArchived = createArchived,
             isContainerLocal = facade.mode == OrganizationAuthorityMode.CONTAINER_LOCAL,
-            focusCreditAvailable = component.focusCreditController != null,
             initialUnitTooltipDismissed = component.preferences.isNumericalUnitTooltipShown,
             onDismissUnitTooltip = {
                 component.preferences.isNumericalUnitTooltipShown = true
@@ -399,7 +371,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         )
 
         updateSectionDisplayName()
-        updateFocusSourceDisplayName()
 
         // Set up Native Compose Screen
         binding.composeFormView.apply {
@@ -418,7 +389,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
 
         // Connect Compatibility Layer text watchers and listeners for instrumentation tests
         setupCompatLayer()
-        updateFocusConfigurationVisibility()
 
         // Restore active color picker dialog if needed
         val configureColorPicker: (UHabitColorPickerBottomSheet) -> Unit = { picker ->
@@ -458,7 +428,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
                 val text = s?.toString().orEmpty()
                 formState.unit = text
                 updateTimerVisibility()
-                updateFocusConfigurationVisibility()
             }
         })
         binding.nameInput.addTextChangedListener(object : TextWatcher {
@@ -479,10 +448,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         binding.booleanFrequencyPicker.setOnClickListener { onPickFrequency() }
         binding.reminderTimePicker.setOnClickListener { onPickReminderTime() }
         binding.reminderDatePicker.setOnClickListener { onPickReminderDays() }
-        binding.focusDescendantsSwitch.setOnCheckedChangeListener { _, isChecked ->
-            focusIncludeDescendants = isChecked
-            formState.focusIncludeDescendants = isChecked
-        }
     }
 
     private fun updateAndroidColor() {
@@ -510,33 +475,10 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         formState.sectionDisplayName = name
     }
 
-    private fun updateFocusSourceDisplayName() {
-        val facade = (application as HabitsApplication).component.organizationFacade
-        val source = facade.availableContainers().firstOrNull { it.key == focusSourceContainerId }
-        val name = when {
-            focusSourceContainerId == null -> getString(R.string.focus_credit_off)
-            source != null -> source.path ?: source.name
-            else -> getString(R.string.focus_credit_source_missing)
-        }
-        formState.focusSourceDisplayName = name
-    }
-
     private fun updateTimerVisibility() {
         val isMinute = formState.unit.isMinuteUnit()
         binding.timerEnabledOuterBox.visibility = if (isMinute) View.VISIBLE else View.GONE
     }
-
-    private fun updateFocusConfigurationVisibility() {
-        val experimental = (application as HabitsApplication).component.focusCreditController != null
-        val visible = experimental && isFocusCompatible()
-        binding.focusCreditOuterBox.visibility = if (visible) View.VISIBLE else View.GONE
-    }
-
-    private fun isFocusCompatible(): Boolean = runCatching {
-        HabitTimeValueConverter.validateTargetHabit(
-            formState.habitType == HabitType.NUMERICAL, formState.unit
-        )
-    }.isSuccess
 
     // ========================================================================
     // HabitFormActions Implementation
@@ -780,25 +722,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         dialog.dismissCurrentAndShow(supportFragmentManager, "dayPicker")
     }
 
-    override fun onPickFocusSource() {
-        val facade = (application as HabitsApplication).component.organizationFacade
-        val containers = facade.availableContainers()
-        val options = listOf(getString(R.string.focus_credit_off)) + containers.map { it.path ?: it.name }
-        val currentIdx = containers.indexOfFirst { it.key == focusSourceContainerId } + 1
-
-        CustomDialogs.showSingleChoiceDialog(
-            context = this,
-            selectionAccent = androidColor,
-            title = getString(R.string.focus_credit_source),
-            options = options,
-            selectedIndex = currentIdx
-        ) { which ->
-            focusSourceContainerId = if (which == 0) null else containers[which - 1].key
-            formState.focusSourceContainerId = focusSourceContainerId
-            updateFocusSourceDisplayName()
-        }
-    }
-
     // ========================================================================
     // Save Logic
     // ========================================================================
@@ -964,49 +887,20 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
 
     private fun runSaveCommand(command: org.isoron.uhabits.core.commands.Command) {
         val component = (application as HabitsApplication).component
-        val controller = component.focusCreditController
         formState.isSaving = true
         binding.buttonSave.isEnabled = false
 
-        if (controller == null) {
+        if (!component.session.isNextArchitecture) {
             component.commandRunner.run(command)
             finish()
             return
         }
 
-        val selectedSource = if (isFocusCompatible()) formState.focusSourceContainerId?.let(::ContainerId) else null
-        val selectedDescendants = formState.focusIncludeDescendants
-
         component.commandRunner.addListener(object : CommandRunner.Listener {
             override fun onCommandFinished(completed: org.isoron.uhabits.core.commands.Command) {
                 if (completed !== command) return
                 component.commandRunner.removeListener(this)
-                if ((application as HabitsApplication).component !== component) {
-                    finish()
-                    return
-                }
-                val habit = when (command) {
-                    is CreateHabitCommand -> component.habitList.getByUUID(command.model.uuid)
-                    else -> component.habitList.getById(habitId)
-                }
-                if (habit != null && command is CreateHabitCommand) {
-                    habitId = requireNotNull(habit.id)
-                }
-                try {
-                    if (habit != null) {
-                        controller.configure(habit, selectedSource, selectedDescendants)
-                    }
-                    finish()
-                } catch (error: Exception) {
-                    if (isFinishing || isDestroyed) return
-                    formState.isSaving = false
-                    binding.buttonSave.isEnabled = true
-                    CustomDialogs.showInfoDialog(
-                        context = this@EditHabitActivity,
-                        title = getString(R.string.task_detail_save_error),
-                        message = getString(R.string.focus_credit_save_failed)
-                    )
-                }
+                finish()
             }
         })
         component.commandRunner.run(command)
@@ -1061,8 +955,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
     override fun onResume() {
         super.onResume()
         updateSectionDisplayName()
-        updateFocusSourceDisplayName()
-        updateFocusConfigurationVisibility()
     }
 
     override fun onSaveInstanceState(state: Bundle) {
@@ -1084,8 +976,6 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             putLong("blockId", blockId ?: -1L)
             containerId?.let { putString("containerId", it) }
             putString(STATE_CONTAINER_DATASET, containerSelectionDataset)
-            putString("focusSourceContainerId", focusSourceContainerId)
-            putBoolean("focusIncludeDescendants", focusIncludeDescendants)
             putString("iconRef", IconRef.toStorageString(iconRef))
             putBoolean("hasIndividualColor", hasIndividualColor)
             putBoolean("createArchived", createArchived)

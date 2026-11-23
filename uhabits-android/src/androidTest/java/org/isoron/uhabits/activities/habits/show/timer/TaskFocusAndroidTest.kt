@@ -36,6 +36,9 @@ import org.isoron.uhabits.core.focus.FocusPrimaryTargetType
 import org.isoron.uhabits.core.focus.sqlite.SQLiteFocusCaptureStore
 import org.isoron.uhabits.core.focus.sqlite.SQLiteFocusSessionRepository
 import org.isoron.uhabits.core.models.HabitType
+import org.isoron.uhabits.core.rules.SourceRule
+import org.isoron.uhabits.core.rules.SourceRuleId
+import org.isoron.uhabits.core.rules.sqlite.SQLiteSourceRuleRepository
 import org.isoron.uhabits.core.timer.TimerMode
 import org.isoron.uhabits.core.timer.PomodoroPhase
 import org.isoron.uhabits.core.userTasks.TaskId
@@ -117,7 +120,7 @@ class TaskFocusAndroidTest {
                 val component = f.component
                 val db = component.db
                 val controller = FocusCreditController(
-                    db, component.habitList, component.organizationFacade, component.preferences,
+                    db, component.habitList, component.preferences,
                     component.sqlModelFactory.syncManager, component.userTaskRepository
                 )
                 try {
@@ -272,16 +275,28 @@ class TaskFocusAndroidTest {
         } finally { f.close() }
     }
 
-    @Test fun taskSubtreeFocusCreditsOnceWithoutChangingTaskOrManualData() {
+    @Test fun explicitTaskLinkCreditsOnceDespiteLegacyRuleWithoutChangingManualData() {
         val f = Fixture()
         try {
             val c = f.component
             val root = c.organizationFacade.containerQueries!!.roots().first()
             val child = (c.organizationFacade.createContainer("PR17 Databases", root.id) as OrganizationResult.Success).value
             val habit = c.modelFactory.buildHabit().apply { name = "PR17 Study"; type = HabitType.NUMERICAL; unit = "min" }
-            val task = f.task("descendant", child.id)
             val target = HabitRef(habit.uuid!!)
-            f.main { c.habitList.add(habit); c.focusCreditController!!.configure(habit, root.id, true) }
+            val unrelated = c.modelFactory.buildHabit().apply { name = "PR17 Old credit"; type = HabitType.NUMERICAL; unit = "min" }
+            val now = System.currentTimeMillis()
+            f.main {
+                c.habitList.add(habit)
+                c.habitList.add(unrelated)
+                SQLiteSourceRuleRepository(c.db).record(SourceRule(
+                    SourceRuleId("pr17-old-credit"), sourceContainerId = root.id, targetHabit = HabitRef(unrelated.uuid!!),
+                    includeDescendants = true, effectiveFrom = now, createdAt = now, updatedAt = now))
+            }
+            val task = f.task("descendant", child.id).copy(
+                linkedHabitUuid = habit.uuid,
+                habitTimeAccrualEnabled = true,
+                habitLinkEffectiveFrom = now,
+            ).also { c.userTaskRepository.save(it) }
             val manualBefore = RawLegacyInventoryReader.read(c.db).snapshotSha256
             val facts = SQLiteFocusSessionRepository(c.db)
             val beforeCount = facts.getAll().size
@@ -304,6 +319,8 @@ class TaskFocusAndroidTest {
             assertTrue(fact.durationMs < fact.endedAt - fact.startedAt)
             val credit = SQLiteContributionRepository(c.db).getByHabit(target).single()
             assertEquals(fact.id.value, credit.sourceId)
+            assertNull(credit.sourceRuleId)
+            assertTrue(SQLiteContributionRepository(c.db).getByHabit(HabitRef(unrelated.uuid!!)).isEmpty())
             assertTrue(credit.contributedValue > 0)
             f.main { assertEquals(credit.contributedValue, c.focusCreditController!!.goalProgress(habit).value.contributionValue) }
             assertEquals(task, c.userTaskRepository.getById(task.id))
@@ -323,7 +340,13 @@ class TaskFocusAndroidTest {
             val elsewhere = (c.organizationFacade.createContainer("PR17 elsewhere") as OrganizationResult.Success).value
             val habit = c.modelFactory.buildHabit().apply { name = "PR17 scope"; type = HabitType.NUMERICAL; unit = "min" }
             val target = HabitRef(habit.uuid!!)
-            f.main { c.habitList.add(habit); c.focusCreditController!!.configure(habit, root.id, true) }
+            val now = System.currentTimeMillis()
+            f.main {
+                c.habitList.add(habit)
+                SQLiteSourceRuleRepository(c.db).record(SourceRule(
+                    SourceRuleId("pr17-old-scope"), sourceContainerId = root.id, targetHabit = target,
+                    includeDescendants = true, effectiveFrom = now, createdAt = now, updatedAt = now))
+            }
             val direct = f.task("direct", root.id)
             val unassigned = f.task("unassigned", null)
             val moved = f.task("moved-deleted", child.id)
@@ -333,7 +356,7 @@ class TaskFocusAndroidTest {
                 Thread.sleep(100)
                 f.main { timer.finishCurrent() }
             }
-            assertEquals(1, SQLiteContributionRepository(c.db).getByHabit(target).size)
+            assertTrue(SQLiteContributionRepository(c.db).getByHabit(target).isEmpty())
             val unassignedFact = SQLiteFocusSessionRepository(c.db).getAll().single { it.taskId == unassigned.id }
             assertNull(unassignedFact.containerId)
             f.main { assertTrue(timer.startTask(moved.id)) }
@@ -348,7 +371,7 @@ class TaskFocusAndroidTest {
             assertEquals(frozen!!.organizationContext, movedFact.organizationContext)
             assertEquals(child.id, movedFact.containerId)
             assertNull(c.userTaskRepository.getById(moved.id))
-            assertEquals(2, SQLiteContributionRepository(c.db).getByHabit(target).size)
+            assertTrue(SQLiteContributionRepository(c.db).getByHabit(target).isEmpty())
             assertFalse(c.userTaskRepository.getById(direct.id)!!.isCompleted)
         } finally { f.close() }
     }

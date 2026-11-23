@@ -2,20 +2,12 @@ package org.isoron.uhabits.activities.habits.show.timer
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.core.app.ActivityScenario
-import android.content.Intent
-import android.view.View
-import android.widget.EditText
 import org.isoron.uhabits.HabitsApplication
-import org.isoron.uhabits.R
-import org.isoron.uhabits.activities.habits.edit.EditHabitActivity
 import org.isoron.uhabits.core.containers.HabitRef
 import org.isoron.uhabits.core.containers.session.DatasetSessionFactory
 import org.isoron.uhabits.core.commands.CommandRunner
 import org.isoron.uhabits.core.commands.Command
 import org.isoron.uhabits.core.commands.AddNumericalEntryOpCommand
-import org.isoron.uhabits.core.commands.CreateHabitCommand
-import org.isoron.uhabits.core.commands.EditHabitCommand
 import org.isoron.uhabits.core.timer.elapsedMillisToTenthsMinutes
 import kotlin.math.roundToInt
 import org.isoron.platform.time.getToday
@@ -29,8 +21,12 @@ import org.isoron.uhabits.core.contribution.ContributionSourceType
 import org.isoron.uhabits.core.focus.FocusSession
 import org.isoron.uhabits.core.focus.FocusSessionId
 import org.isoron.uhabits.core.focus.FocusSessionSource
+import org.isoron.uhabits.core.focus.sqlite.SQLiteFocusCaptureStore
 import org.isoron.uhabits.core.focus.sqlite.SQLiteFocusSessionRepository
 import org.isoron.uhabits.core.models.HabitType
+import org.isoron.uhabits.core.rules.SourceRule
+import org.isoron.uhabits.core.rules.SourceRuleId
+import org.isoron.uhabits.core.rules.sqlite.SQLiteSourceRuleRepository
 import org.isoron.uhabits.focus.FocusCreditController
 import org.isoron.uhabits.inject.HabitsApplicationComponent
 import org.isoron.uhabits.inject.create
@@ -47,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Uses a disposable external fixture; never launch instrumentation on an unpreserved user dataset. */
 @RunWith(AndroidJUnit4::class)
 class FocusCreditAndroidTest {
-    @Test fun actualDatasetSwitchCancelsOldRecoveryAndReopenRecoversWithLiveDayOffset() {
+    @Test fun actualDatasetSwitchCancelsOldRecoveryAndPreservesLiveDayOffset() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val app = context.applicationContext as HabitsApplication
@@ -75,8 +71,10 @@ class FocusCreditAndroidTest {
             val target = HabitRef(habit.uuid!!)
             main {
                 exp.habitList.add(habit)
-                controller.configure(habit, source.id, true)
                 val now = System.currentTimeMillis()
+                SQLiteSourceRuleRepository(exp.db).record(SourceRule(
+                    SourceRuleId("switch-legacy-rule"), sourceContainerId = source.id, targetHabit = target,
+                    effectiveFrom = now - 60000, createdAt = now - 60000, updatedAt = now - 60000))
                 SQLiteFocusSessionRepository(exp.db).record(FocusSession(
                     FocusSessionId("switch-pending"), now - 1, now, 1,
                     containerId = source.id, source = FocusSessionSource.TIMER, createdAt = now, updatedAt = now))
@@ -97,7 +95,9 @@ class FocusCreditAndroidTest {
             main { app.rebuildComponent(expSession) }
             instrumentation.waitForIdleSync()
             val reopened = HabitsApplication.component
-            assertEquals(1, SQLiteContributionRepository(reopened.db).getByHabit(target).size)
+            assertEquals(1, SQLiteSourceRuleRepository(reopened.db).getByTargetHabit(target).size)
+            assertNotNull(SQLiteFocusSessionRepository(reopened.db).getById(FocusSessionId("switch-pending")))
+            assertTrue(SQLiteContributionRepository(reopened.db).getByHabit(target).isEmpty())
 
             // A dedicated daily Habit proves a preference change rebuckets existing credit live.
             val offsetHabit = reopened.modelFactory.buildHabit().apply {
@@ -205,7 +205,7 @@ class FocusCreditAndroidTest {
         }
     }
 
-    @Test fun finalizedTimerCreditsOnceAndRestartRecoversInterruptedCreditWithoutManualWrites() {
+    @Test fun directHabitCreditsOnceAndOldRulesStayInertAcrossRecovery() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val original = HabitsApplication.component
@@ -232,71 +232,28 @@ class FocusCreditAndroidTest {
                 component.habitList.add(habit)
                 component.organizationFacade.placeNewHabit(habit.uuid!!, source.id)
             }
-            ActivityScenario.launch<EditHabitActivity>(Intent(context, EditHabitActivity::class.java)
-                .putExtra("habitId", habit.id!!)).use { scenario ->
-                scenario.onActivity { editor ->
-                    val section = editor.findViewById<View>(R.id.focusCreditOuterBox)
-                    assertEquals(View.VISIBLE, section.visibility)
-                    editor.findViewById<EditText>(R.id.unitInput).setText("m")
-                    assertEquals(View.GONE, section.visibility)
-                    editor.findViewById<EditText>(R.id.unitInput).setText("мин")
-                    assertEquals(View.VISIBLE, section.visibility)
-                }
-            }
-            ActivityScenario.launch<EditHabitActivity>(Intent(context, EditHabitActivity::class.java)
-                .putExtra("habitType", HabitType.YES_NO.value)).use { scenario ->
-                scenario.onActivity { editor ->
-                    assertEquals(View.GONE, editor.findViewById<View>(R.id.focusCreditOuterBox).visibility)
-                }
-            }
-            // Habit creation succeeds but a disappeared source rejects configuration.
-            // The next Save must edit that persisted Habit rather than create another.
-            val created = CountDownLatch(1)
-            val edited = CountDownLatch(1)
-            val saves = object : CommandRunner.Listener {
-                override fun onCommandFinished(command: Command) {
-                    if (command is CreateHabitCommand) created.countDown()
-                    if (command is EditHabitCommand) edited.countDown()
-                }
-            }
-            main { component.commandRunner.addListener(saves) }
-            ActivityScenario.launch<EditHabitActivity>(Intent(context, EditHabitActivity::class.java)
-                .putExtra("habitType", HabitType.NUMERICAL.value)).use { scenario ->
-                scenario.onActivity { editor ->
-                    editor.findViewById<EditText>(R.id.nameInput).setText("PR16 save retry")
-                    editor.findViewById<EditText>(R.id.unitInput).setText("min")
-                    editor.findViewById<EditText>(R.id.targetInput).setText("300")
-                    editor.focusSourceContainerId = "source-removed-before-save"
-                    editor.findViewById<View>(R.id.buttonSave).performClick()
-                }
-                assertTrue(created.await(10, TimeUnit.SECONDS))
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { editor ->
-                    assertTrue(editor.habitId >= 0)
-                    assertTrue(editor.findViewById<View>(R.id.buttonSave).isEnabled)
-                    editor.focusSourceContainerId = null
-                    editor.findViewById<View>(R.id.buttonSave).performClick()
-                }
-                assertTrue(edited.await(10, TimeUnit.SECONDS))
-                instrumentation.waitForIdleSync()
-                assertEquals(1, component.habitList.count { it.name == "PR16 save retry" })
-            }
-            main { component.commandRunner.removeListener(saves) }
             val controller = requireNotNull(component.focusCreditController)
-            main {
-                val invalid = component.modelFactory.buildHabit().apply { type = HabitType.YES_NO }
-                assertTrue(runCatching { controller.configure(invalid, source.id, true) }.isFailure)
-                invalid.type = HabitType.NUMERICAL
-                invalid.unit = "m"
-                assertTrue(runCatching { controller.configure(invalid, source.id, true) }.isFailure)
-            }
             val facts = SQLiteFocusSessionRepository(component.db)
             val credits = SQLiteContributionRepository(component.db)
+            val rules = SQLiteSourceRuleRepository(component.db)
             val target = HabitRef(habit.uuid!!)
-            main { controller.configure(habit, source.id, true) }
-            val firstRule = requireNotNull(controller.configuration.current(target))
-            assertEquals(source.id, firstRule.sourceContainerId)
-            assertTrue(firstRule.includeDescendants)
+            val now = System.currentTimeMillis()
+            val firstRule = SourceRule(
+                SourceRuleId("legacy-container-credit"), sourceContainerId = source.id, targetHabit = target,
+                includeDescendants = true, effectiveFrom = now - 600000,
+                createdAt = now - 600000, updatedAt = now - 600000)
+            rules.record(firstRule)
+
+            val historicalFact = FocusSession(
+                FocusSessionId("legacy-already-credited"), now - 60000, now, 60000,
+                containerId = source.id, source = FocusSessionSource.TIMER, createdAt = now, updatedAt = now)
+            facts.record(historicalFact)
+            val historicalCredit = Contribution(
+                ContributionId("legacy-existing-credit"), target, ContributionSourceType.FOCUS_SESSION,
+                historicalFact.id.value, 1000, historicalFact.endedAt, historicalFact.endedAt, historicalFact.endedAt,
+                sourceRuleId = firstRule.id)
+            credits.record(historicalCredit)
+            assertEquals(1, rules.getActiveRules().count { it.targetHabit == target })
             val beforeManual = RawLegacyInventoryReader.read(component.db).snapshotSha256
             val beforeFacts = facts.getAll().size
             val timer = component.timerSessionManager
@@ -305,54 +262,56 @@ class FocusCreditAndroidTest {
             Thread.sleep(3300)
             main { timer.finish(habit); timer.finish(habit) }
             assertEquals(beforeFacts + 1, facts.getAll().size)
-            assertEquals(1, credits.getByHabit(target).size)
-            assertTrue(credits.getByHabit(target).single().contributedValue > 0)
+            assertEquals(2, credits.getByHabit(target).size)
+            val directCredit = credits.getByHabit(target).single { it.sourceRuleId == null }
+            assertTrue(directCredit.contributedValue > 0)
             main {
                 val progress = controller.goalProgress(habit).value
-                assertEquals(credits.getByHabit(target).single().contributedValue, progress.contributionValue)
+                assertEquals(historicalCredit.contributedValue + directCredit.contributedValue, progress.contributionValue)
                 assertFalse(progress.hasCompleteCoverage)
             }
             assertEquals(beforeManual, RawLegacyInventoryReader.read(component.db).snapshotSha256)
             main { controller.startRecovery() }
             instrumentation.waitForIdleSync()
-            assertEquals(1, credits.getByHabit(target).size)
+            assertEquals(2, credits.getByHabit(target).size)
 
-            // Commit a finalized fact without invoking the runtime bridge, then reopen its controller.
-            val now = System.currentTimeMillis()
-            facts.record(FocusSession(FocusSessionId("missing-callback"), now - 1000, now, 1000,
-                containerId = source.id, source = FocusSessionSource.TIMER, createdAt = now, updatedAt = now))
+            // A matching sphere-only fact is recorded live and tested again during recovery.
+            val later = System.currentTimeMillis()
+            val uncreditedFact = FocusSession(
+                FocusSessionId("legacy-container-live"), later - 60000, later, 60000,
+                containerId = source.id, source = FocusSessionSource.TIMER, createdAt = later, updatedAt = later)
+            val store = SQLiteFocusCaptureStore(component.db)
+            main {
+                val journal = requireNotNull(store.load())
+                controller.captureStore(store).commit(journal, listOf(uncreditedFact))
+            }
+            assertNotNull(facts.getById(uncreditedFact.id))
+            assertEquals(2, credits.getByHabit(target).size)
+
+            val pendingDirectFact = uncreditedFact.copy(
+                id = FocusSessionId("direct-pending-recovery"),
+                habit = target,
+            )
+            facts.record(pendingDirectFact)
             main {
                 controller.dispose()
-                reopened = FocusCreditController(component.db, component.habitList,
-                    component.organizationFacade, component.preferences)
+                reopened = FocusCreditController(component.db, component.habitList, component.preferences)
                 reopened!!.startRecovery()
             }
             instrumentation.waitForIdleSync()
-            assertEquals(2, credits.getByHabit(target).size)
+            val recoveredCredits = credits.getByHabit(target)
+            assertEquals(3, recoveredCredits.size)
+            assertNull(recoveredCredits.single { it.sourceId == pendingDirectFact.id.value }.sourceRuleId)
+            assertFalse(recoveredCredits.any { it.sourceId == uncreditedFact.id.value })
+            assertEquals(historicalCredit, credits.getById(historicalCredit.id))
+            assertEquals(1, rules.getActiveRules().count { it.targetHabit == target })
             assertEquals(beforeManual, RawLegacyInventoryReader.read(component.db).snapshotSha256)
-            main { reopened!!.configure(habit, null, true) }
-            assertNull(reopened!!.configuration.current(target))
-            assertEquals(2, credits.getByHabit(target).size)
-            Thread.sleep(5)
-            val later = System.currentTimeMillis()
-            facts.record(FocusSession(FocusSessionId("after-disable"), later - 1, later, 1,
-                containerId = source.id, source = FocusSessionSource.TIMER, createdAt = later, updatedAt = later))
-            main { reopened!!.startRecovery() }
-            instrumentation.waitForIdleSync()
-            assertEquals(2, credits.getByHabit(target).size)
-            main { reopened!!.configure(habit, source.id, false) }
-            val replacement = requireNotNull(reopened!!.configuration.current(target))
-            assertNotEquals(firstRule.id, replacement.id)
-            assertFalse(replacement.includeDescendants)
-            assertEquals(2, credits.getByHabit(target).size)
 
-            // Dataset lifecycle disposal rejects stale projection/configuration and cancels queued work.
             main { reopened!!.startRecovery(); reopened!!.dispose() }
             instrumentation.waitForIdleSync()
             assertTrue(runCatching { reopened!!.goalProgress(habit) }.isFailure)
-            assertTrue(runCatching { reopened!!.configure(habit, source.id, true) }.isFailure)
             assertFalse(timer.acceptsDatasetCallback("production"))
-            assertEquals(29, org.isoron.uhabits.core.DATABASE_VERSION)
+            assertEquals(36, org.isoron.uhabits.core.DATABASE_VERSION)
         } finally {
             main {
                 reopened?.dispose()

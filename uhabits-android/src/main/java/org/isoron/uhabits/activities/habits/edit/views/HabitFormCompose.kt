@@ -108,14 +108,11 @@ class HabitFormState(
     initialBlockId: Long? = null,
     initialContainerId: String? = null,
     initialTimerEnabled: Boolean = false,
-    initialFocusSourceContainerId: String? = null,
-    initialFocusIncludeDescendants: Boolean = true,
     initialReminderHour: Int = -1,
     initialReminderMin: Int = -1,
     initialReminderDays: WeekdayList = WeekdayList.EVERY_DAY,
     initialCreateArchived: Boolean = false,
     val isContainerLocal: Boolean = false,
-    val focusCreditAvailable: Boolean = false,
     initialUnitTooltipDismissed: Boolean = false,
     val onDismissUnitTooltip: (() -> Unit)? = null
 ) {
@@ -168,9 +165,6 @@ class HabitFormState(
     var sectionDisplayName by mutableStateOf("")
 
     var timerEnabled by mutableStateOf(initialTimerEnabled)
-    var focusSourceContainerId by mutableStateOf(initialFocusSourceContainerId)
-    var focusSourceDisplayName by mutableStateOf("")
-    var focusIncludeDescendants by mutableStateOf(initialFocusIncludeDescendants)
 
     var reminderHour by mutableStateOf(initialReminderHour)
     var reminderMin by mutableStateOf(initialReminderMin)
@@ -191,7 +185,6 @@ class HabitFormState(
     }
 
     val isMinuteUnit: Boolean get() = unit.isMinuteUnit()
-    val isFocusCompatible: Boolean get() = habitType == HabitType.NUMERICAL && isMinuteUnit
 
     fun validate(): Boolean {
         var valid = true
@@ -273,7 +266,6 @@ interface HabitFormActions {
     fun onPickDayTier()
     fun onPickReminderTime()
     fun onPickReminderDays()
-    fun onPickFocusSource()
 }
 
 // ============================================================================
@@ -1024,48 +1016,6 @@ private fun HabitOrganizationDetailsSection(
                 colors = colors.copy(accent = state.androidColor),
                 onCheckedChange = { state.timerEnabled = it }
             )
-
-            // Focus Credit Integration (Advanced)
-            if (state.focusCreditAvailable) {
-                var showAdvancedFocus by remember {
-                    mutableStateOf(state.focusSourceContainerId != null)
-                }
-
-                SettingDivider(colors)
-
-                if (!showAdvancedFocus) {
-                    HabitSettingRow(
-                        iconRes = R.drawable.ic_cat_focus,
-                        title = if (isRuLang) "Расширенный учёт фокуса" else "Advanced focus credit",
-                        subtitle = if (isRuLang) "Зачисление общих сеансов из других сфер" else "Credit general sessions from spheres",
-                        value = if (isRuLang) "Настроить" else "Configure",
-                        colors = colors,
-                        onClick = { showAdvancedFocus = true }
-                    )
-                } else {
-                    HabitSettingRow(
-                        iconRes = R.drawable.ic_cat_focus,
-                        title = stringResource(R.string.focus_credit_settings),
-                        subtitle = stringResource(R.string.focus_credit_settings_subtitle),
-                        value = state.focusSourceDisplayName.ifEmpty { stringResource(R.string.focus_credit_off) },
-                        colors = colors,
-                        onClick = actions::onPickFocusSource
-                    )
-
-                    if (state.focusSourceContainerId != null) {
-                        SettingDivider(colors)
-
-                        HabitSwitchRow(
-                            iconRes = null,
-                            title = stringResource(R.string.focus_credit_descendants),
-                            subtitle = stringResource(R.string.focus_credit_descendants_summary),
-                            checked = state.focusIncludeDescendants,
-                            colors = colors.copy(accent = state.androidColor),
-                            onCheckedChange = { state.focusIncludeDescendants = it }
-                        )
-                    }
-                }
-            }
         }
 
 // Description is now part of Identity area
