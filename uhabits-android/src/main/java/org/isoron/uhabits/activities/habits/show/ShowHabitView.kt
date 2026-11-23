@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.WindowInsetsControllerCompat
@@ -71,12 +72,14 @@ fun resolveShowHabitSurfaceSpec(
 ): ShowHabitSurfaceSpec {
     val classicCanvas = if (palette.isPureBlack) Color.BLACK else palette.surface
     val canvasColor = if (isClassicSectionLayout) classicCanvas else palette.background
+    val colors = UHabitComposeColors.fromPalette(palette)
+    val dividerColor = colors.resolveDividerColor().toArgb()
     return ShowHabitSurfaceSpec(
         canvasColor = canvasColor,
         toolbarColor = canvasColor,
         statusBarColor = canvasColor,
         navigationBarColor = canvasColor,
-        dividerColor = palette.divider,
+        dividerColor = dividerColor,
         showToolbarDivider = isClassicSectionLayout,
         iconColor = palette.onSurface,
         isLightSystemBars = !palette.isDark

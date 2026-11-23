@@ -46,6 +46,10 @@ class ListHabitsMenu(
     fun closeSearch() {
         if (!isSearchActive) return
         isSearchActive = false
+        val decor = activity.window.decorView
+        androidx.core.view.WindowInsetsControllerCompat(activity.window, decor).hide(
+            androidx.core.view.WindowInsetsCompat.Type.ime()
+        )
         behavior.onSearchQueryChanged("")
         onSearchQueryChanged?.invoke("")
         onMenuStateChanged?.invoke()

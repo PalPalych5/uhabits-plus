@@ -240,7 +240,7 @@ internal fun SettingsDetailRow(item: SettingItem, colors: UHabitComposeColors) {
                 val dividerColor = if (isSubsection) {
                     Color(if (colors.isDark) 0x1FFFFFFF else 0x1F000000)
                 } else {
-                    Color(colors.divider)
+                    colors.resolveDividerColor()
                 }
                 Spacer(
                     modifier = Modifier

@@ -31,7 +31,7 @@ internal fun HabitSelectionToolbar(menu: ListHabitsSelectionMenu, colors: UHabit
                 painter = painterResource(R.drawable.ic_settings_back),
                 contentDescription = stringResource(android.R.string.cancel),
                 tint = colors.foregroundColor,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
         Text(
@@ -49,7 +49,7 @@ internal fun HabitSelectionToolbar(menu: ListHabitsSelectionMenu, colors: UHabit
                     painter = painterResource(R.drawable.ic_toolbar_edit),
                     contentDescription = stringResource(R.string.edit),
                     tint = colors.foregroundColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
@@ -61,7 +61,7 @@ internal fun HabitSelectionToolbar(menu: ListHabitsSelectionMenu, colors: UHabit
                 painter = painterResource(R.drawable.ic_toolbar_palette),
                 contentDescription = stringResource(R.string.color_picker_default_title),
                 tint = colors.foregroundColor,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
         val overflowActions = buildList {
@@ -77,7 +77,7 @@ internal fun HabitSelectionToolbar(menu: ListHabitsSelectionMenu, colors: UHabit
                         painter = painterResource(R.drawable.ic_toolbar_more_vertical),
                         contentDescription = stringResource(R.string.containers_more),
                         tint = colors.foregroundColor,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
                 DropdownMenu(

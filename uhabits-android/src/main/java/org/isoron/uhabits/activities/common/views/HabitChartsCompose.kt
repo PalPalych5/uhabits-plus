@@ -2,6 +2,17 @@
 
 package org.isoron.uhabits.activities.common.views
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.rememberSplineBasedDecay
@@ -277,13 +288,55 @@ internal fun FrequencyChartCanvas(
                 },
                 onDismissRequest = { selected = null }
             ) {
-                Text(
-                    text = tooltipLabel,
-                    color = tooltipColors.foregroundColor,
-                    modifier = Modifier.background(tooltipColors.dialogSurfaceColor, RoundedCornerShape(8.dp))
-                        .border(1.dp, tooltipColors.dialogBorderColor, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                val lines = tooltipLabel.split("\n")
+                val datePart = lines.firstOrNull().orEmpty()
+                val valuePart = lines.getOrNull(1)
+
+                val popupBg = if (tooltipColors.isPureBlack) {
+                    Color(0xFF141414).copy(alpha = 0.95f)
+                } else {
+                    tooltipColors.dialogSurfaceColor.copy(alpha = 0.94f)
+                }
+                val borderStroke = BorderStroke(
+                    0.5.dp,
+                    if (tooltipColors.isPureBlack) Color(0x33FFFFFF) else tooltipColors.dialogBorderColor.copy(alpha = 0.35f)
                 )
+
+                Column(
+                    modifier = Modifier
+                        .shadow(4.dp, RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(popupBg)
+                        .border(borderStroke, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                        .semantics {
+                            contentDescription = tooltipLabel
+                        }
+                ) {
+                    if (datePart.isNotBlank()) {
+                        Text(
+                            text = datePart,
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = tooltipColors.secondaryColor,
+                                lineHeight = 14.sp
+                            )
+                        )
+                    }
+                    if (!valuePart.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = valuePart,
+                            style = TextStyle(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = tooltipColors.foregroundColor,
+                                lineHeight = 16.sp
+                            )
+                        )
+                    }
+                }
             }
         }
     }

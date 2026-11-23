@@ -23,6 +23,7 @@ import android.os.Bundle
 import android.text.format.DateFormat
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.FragmentActivity
+import org.isoron.platform.gui.toInt
 import org.isoron.uhabits.HabitsApplication
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.AndroidThemeSwitcher
@@ -39,6 +40,7 @@ class SnoozeDelayPickerActivity : FragmentActivity() {
     private var reminderController: ReminderController? = null
     private var dialog: AlertDialog? = null
     private var showingCustomTime = false
+    private lateinit var themeSwitcher: AndroidThemeSwitcher
 
     override fun onCreate(bundle: Bundle?) {
         super.onCreate(bundle)
@@ -46,7 +48,7 @@ class SnoozeDelayPickerActivity : FragmentActivity() {
         if (intent == null) finish()
         val app = applicationContext as HabitsApplication
         val appComponent = app.component
-        val themeSwitcher = AndroidThemeSwitcher(this, appComponent.preferences)
+        themeSwitcher = AndroidThemeSwitcher(this, appComponent.preferences)
         themeSwitcher.setTheme()
 
         val data = intent.data
@@ -97,8 +99,10 @@ class SnoozeDelayPickerActivity : FragmentActivity() {
 
     private fun showTimePicker() {
         val calendar = Calendar.getInstance()
+        val habitColor = habit?.let { themeSwitcher.currentTheme.color(it.color).toInt() }
         dialog = CustomDialogs.showTimePickerDialog(
             context = this,
+            confirmationAccent = habitColor,
             title = getString(R.string.snooze),
             initialHour = calendar[Calendar.HOUR_OF_DAY],
             initialMinute = calendar[Calendar.MINUTE],

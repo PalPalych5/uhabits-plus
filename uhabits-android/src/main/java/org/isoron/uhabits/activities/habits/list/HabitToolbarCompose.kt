@@ -19,6 +19,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
@@ -246,9 +247,15 @@ internal fun HabitToolbarCompose(
     Row(Modifier.fillMaxWidth().background(colors.backgroundColor).statusBarsPadding().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         if (state.searching) {
             val focus = remember { FocusRequester() }
+            val focusManager = LocalFocusManager.current
             val keyboard = LocalSoftwareKeyboardController.current
             LaunchedEffect(Unit) { focus.requestFocus(); keyboard?.show() }
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_settings_back), stringResource(android.R.string.cancel), tint = colors.foregroundColor) }
+            val dismissSearch = {
+                keyboard?.hide()
+                focusManager.clearFocus()
+                onBack()
+            }
+            IconButton(onClick = dismissSearch) { Icon(painterResource(R.drawable.ic_settings_back), stringResource(android.R.string.cancel), tint = colors.foregroundColor) }
             BasicTextField(value = state.query, onValueChange = onQuery, singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foregroundColor), cursorBrush = SolidColor(colors.accentColor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
@@ -256,7 +263,7 @@ internal fun HabitToolbarCompose(
                     Box { if (state.query.isEmpty()) Text(stringResource(R.string.search_habits), color = colors.secondaryColor); field() }
                 })
             IconButton(
-                onClick = { if (state.query.isEmpty()) onBack() else onQuery("") },
+                onClick = { if (state.query.isEmpty()) dismissSearch() else onQuery("") },
                 modifier = Modifier
                     .padding(end = state.searchEndMarginDp.dp)
                     .size(width = actionWidthDp, height = 48.dp)

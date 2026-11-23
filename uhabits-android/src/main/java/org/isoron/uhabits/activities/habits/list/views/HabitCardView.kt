@@ -690,7 +690,7 @@ class HabitCardView(
         val isAmoled = palette.isPureBlack
 
         if (isClassic) {
-            bottomDivider.visibility = VISIBLE
+            bottomDivider.visibility = if (showBorders) VISIBLE else GONE
             val dividerColor = when {
                 isAmoled -> 0xFF1C2028.toInt()
                 palette.isDark -> ColorUtils.setAlphaComponent(0xFFFFFFFF.toInt(), (255 * 0.08f).toInt())

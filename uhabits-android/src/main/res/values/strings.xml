@@ -649,8 +649,8 @@
     <string name="settings_section_layout_mode_title">Section layout style</string>
     <string name="settings_section_layout_cards">Cards</string>
     <string name="settings_section_layout_classic">Classic (full-width)</string>
-    <string name="settings_show_habit_card_borders_title">Card borders</string>
-    <string name="settings_show_habit_card_borders_summary">Show subtle outlines around cards</string>
+    <string name="settings_show_habit_card_borders_title">Borders and dividers</string>
+    <string name="settings_show_habit_card_borders_summary">Show card borders and classic dividers</string>
     <string name="statistics_daily_overview_title">Daily overview</string>
     <string name="statistics_weekly_overview_title">Weekly overview</string>
     <string name="statistics_monthly_overview_title">Monthly overview</string>

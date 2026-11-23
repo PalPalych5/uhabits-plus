@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="focus_credit_settings">Focus time</string>
-    <string name="focus_credit_source">Automatically count focus from</string>
-    <string name="focus_credit_off">Off — choose a section</string>
+    <string name="focus_credit_settings">Focus from section</string>
+    <string name="focus_credit_settings_subtitle">Habit timer is always counted. You can also link general sphere sessions.</string>
+    <string name="focus_credit_source">Count general focus from</string>
+    <string name="focus_credit_off">Off (direct timer only)</string>
     <string name="focus_credit_descendants">Include nested sections</string>
     <string name="focus_credit_history">Counts new focus work after saving. Turning this off preserves previously counted time.</string>
     <string name="focus_credit_source_missing">Section unavailable — choose another</string>

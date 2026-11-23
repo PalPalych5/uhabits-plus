@@ -93,24 +93,30 @@ private fun PlatformPickerContent(
     picker: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
-    val padding = if (isDatePicker) PaddingValues(16.dp, 14.dp, 16.dp, 10.dp) else PaddingValues(24.dp)
+    val padding = if (isDatePicker) {
+        PaddingValues(16.dp, 14.dp, 16.dp, 10.dp)
+    } else {
+        PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 12.dp)
+    }
+    val surfaceColor = if (palette.isPureBlack) Color(0xFF14161C) else Color(palette.dialogSurface)
+    val borderColor = if (palette.isPureBlack) Color(0x2EFFFFFF) else Color(palette.dialogBorder)
     Column(
         Modifier.fillMaxWidth()
             .clip(shape)
-            .background(Color(palette.dialogSurface))
-            .border(1.dp, Color(palette.dialogBorder), shape)
+            .background(surfaceColor)
+            .border(1.dp, borderColor, shape)
             .verticalScroll(rememberScrollState())
             .padding(padding),
     ) {
         BasicText(
             title.toString(),
-            modifier = Modifier.padding(bottom = if (isDatePicker) 8.dp else 16.dp).semantics { heading() },
+            modifier = Modifier.padding(bottom = if (isDatePicker) 8.dp else 10.dp).semantics { heading() },
             style = TextStyle(color = Color(palette.onSurface), fontSize = 18.sp, fontWeight = FontWeight.Bold),
         )
         picker()
-        val actionHeight = if (isDatePicker) 40.dp else 48.dp
+        val actionHeight = if (isDatePicker) 40.dp else 42.dp
         FlowRow(
-            Modifier.fillMaxWidth().padding(top = if (isDatePicker) 4.dp else 20.dp),
+            Modifier.fillMaxWidth().padding(top = if (isDatePicker) 4.dp else 10.dp),
             horizontalArrangement = Arrangement.spacedBy(if (isDatePicker) 6.dp else 8.dp, Alignment.End),
         ) {
             if (!neutralText.isNullOrBlank() && onNeutral != null) {
@@ -118,8 +124,12 @@ private fun PlatformPickerContent(
             }
             PickerAction(stringResource(android.R.string.cancel), Color(palette.onSurfaceVariant), actionHeight, onCancel)
             val positiveColor = confirmationAccent?.let { color ->
-                val opaque = ColorUtils.setAlphaComponent(color, 255)
-                if (ColorUtils.calculateContrast(opaque, palette.dialogSurface) >= 4.5) opaque else palette.onSurface
+                if (CustomDialogs.isGreyColor(color)) {
+                    palette.onSurface
+                } else {
+                    val bgArgb = if (palette.isPureBlack) 0xFF14161C.toInt() else palette.dialogSurface
+                    CustomDialogs.ensureContrast(color, bgArgb, 4.5)
+                }
             } ?: palette.accent
             PickerAction(positiveText, Color(positiveColor), actionHeight, onConfirm)
         }

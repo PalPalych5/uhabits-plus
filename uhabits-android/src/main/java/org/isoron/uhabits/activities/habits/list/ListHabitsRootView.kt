@@ -197,6 +197,7 @@ class ListHabitsRootView(
 
     fun refreshDisplayState() {
         publishUiState()
+        listAdapter.notifyDataSetChanged()
     }
 
     override fun onModelChange() {
@@ -216,11 +217,17 @@ class ListHabitsRootView(
     }
 
     override fun onCardCornersChanged() {
-        post { publishUiState() }
+        post {
+            publishUiState()
+            listAdapter.notifyDataSetChanged()
+        }
     }
 
     override fun onHabitListAppearanceChanged() {
-        post { publishUiState() }
+        post {
+            publishUiState()
+            listAdapter.notifyDataSetChanged()
+        }
     }
 
     override fun onAttachedToWindow() {

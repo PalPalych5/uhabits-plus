@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -370,7 +371,7 @@ private fun HabitFormTopBar(
     onSave: () -> Unit
 ) {
     val topBarBg = if (colors.isPureBlack) Color.Black else Color(colors.background)
-    val dividerColor = if (colors.isPureBlack) Color(0xFF1F1F1F) else Color(colors.divider).copy(alpha = 0.5f)
+    val dividerColor = colors.resolveDividerColor()
 
     Column(
         modifier = Modifier
@@ -970,9 +971,7 @@ private fun HabitOrganizationDetailsSection(
     HabitFormCard {
         // Contextually accurate heading: "Организация и фокус" / "Организация и таймер" / "Организация"
         val isRuLang = java.util.Locale.getDefault().language == "ru"
-        val sectionTitle = if (state.isMinuteUnit && state.focusCreditAvailable) {
-            stringResource(R.string.habit_form_section_organization)
-        } else if (state.isMinuteUnit) {
+        val sectionTitle = if (state.isMinuteUnit) {
             if (isRuLang) "Организация и время" else "Organization & Time"
         } else {
             stringResource(R.string.organization)
@@ -1026,29 +1025,45 @@ private fun HabitOrganizationDetailsSection(
                 onCheckedChange = { state.timerEnabled = it }
             )
 
-            // Focus Credit Integration
+            // Focus Credit Integration (Advanced)
             if (state.focusCreditAvailable) {
+                var showAdvancedFocus by remember {
+                    mutableStateOf(state.focusSourceContainerId != null)
+                }
+
                 SettingDivider(colors)
 
-                HabitSettingRow(
-                    iconRes = R.drawable.ic_cat_focus,
-                    title = stringResource(R.string.focus_credit_settings),
-                    value = state.focusSourceDisplayName.ifEmpty { stringResource(R.string.focus_credit_off) },
-                    colors = colors,
-                    onClick = actions::onPickFocusSource
-                )
-
-                if (state.focusSourceContainerId != null) {
-                    SettingDivider(colors)
-
-                    HabitSwitchRow(
-                        iconRes = null,
-                        title = stringResource(R.string.focus_credit_descendants),
-                        subtitle = stringResource(R.string.focus_credit_descendants_summary),
-                        checked = state.focusIncludeDescendants,
-                        colors = colors.copy(accent = state.androidColor),
-                        onCheckedChange = { state.focusIncludeDescendants = it }
+                if (!showAdvancedFocus) {
+                    HabitSettingRow(
+                        iconRes = R.drawable.ic_cat_focus,
+                        title = if (isRuLang) "Расширенный учёт фокуса" else "Advanced focus credit",
+                        subtitle = if (isRuLang) "Зачисление общих сеансов из других сфер" else "Credit general sessions from spheres",
+                        value = if (isRuLang) "Настроить" else "Configure",
+                        colors = colors,
+                        onClick = { showAdvancedFocus = true }
                     )
+                } else {
+                    HabitSettingRow(
+                        iconRes = R.drawable.ic_cat_focus,
+                        title = stringResource(R.string.focus_credit_settings),
+                        subtitle = stringResource(R.string.focus_credit_settings_subtitle),
+                        value = state.focusSourceDisplayName.ifEmpty { stringResource(R.string.focus_credit_off) },
+                        colors = colors,
+                        onClick = actions::onPickFocusSource
+                    )
+
+                    if (state.focusSourceContainerId != null) {
+                        SettingDivider(colors)
+
+                        HabitSwitchRow(
+                            iconRes = null,
+                            title = stringResource(R.string.focus_credit_descendants),
+                            subtitle = stringResource(R.string.focus_credit_descendants_summary),
+                            checked = state.focusIncludeDescendants,
+                            colors = colors.copy(accent = state.androidColor),
+                            onCheckedChange = { state.focusIncludeDescendants = it }
+                        )
+                    }
                 }
             }
         }
@@ -1463,6 +1478,7 @@ private fun HabitSettingRow(
     value: String,
     colors: UHabitComposeColors,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -1491,19 +1507,40 @@ private fun HabitSettingRow(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        BasicText(
-            text = title,
-            style = TextStyle(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color(colors.foreground)
-            ),
-            modifier = Modifier.weight(1f)
-        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(min = 120.dp)
+        ) {
+            BasicText(
+                text = title,
+                style = TextStyle(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(colors.foreground)
+                ),
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                BasicText(
+                    text = subtitle,
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color(colors.secondary)
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(8.dp))
 
         Row(
+            modifier = Modifier.weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
         ) {
             BasicText(
                 text = value,
@@ -1513,8 +1550,7 @@ private fun HabitSettingRow(
                     color = Color(colors.secondary)
                 ),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
+                overflow = TextOverflow.Ellipsis
             )
 
             Image(

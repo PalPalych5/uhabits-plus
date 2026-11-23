@@ -881,7 +881,7 @@ private fun HabitRowCard(
             if (hasBorder) m.border(borderWidth, borderStrokeColor, shape) else m
         }
         .let { m ->
-            if (isClassic) {
+            if (isClassic && showBorders) {
                 m.drawBehind {
                     val stroke = 1.dp.toPx()
                     if (showClassicTopDivider) {

@@ -714,8 +714,11 @@ object CustomDialogs {
         confirmationAccent: Int? = null,
         onConfirm: (hour: Int, minute: Int) -> Unit
     ): AlertDialog {
+        val palette = resolvePalette(context)
+        val styleRes = resolveTimePickerOverlay(confirmationAccent, palette.isDark)
         val dialog = MaterialAlertDialogBuilder(context, R.style.CustomTransparentDialogTheme).create()
-        val picker = LayoutInflater.from(dialog.context)
+        val themedContext = androidx.appcompat.view.ContextThemeWrapper(dialog.context, styleRes)
+        val picker = LayoutInflater.from(themedContext)
             .inflate(R.layout.dialog_custom_time_picker, null) as android.widget.TimePicker
         picker.setIs24HourView(is24Hour)
         val startHour = if (initialHour >= 0) initialHour else 12
@@ -727,6 +730,7 @@ object CustomDialogs {
             picker.currentHour = startHour
             picker.currentMinute = startMinute
         }
+        setupTimePickerHeader(picker, confirmationAccent, palette)
         dialog.showPlatformPicker(
             title, picker, context.getString(android.R.string.ok), neutralText, onNeutral, confirmationAccent
         ) {
@@ -738,6 +742,234 @@ object CustomDialogs {
             }
         }
         return dialog
+    }
+
+    private fun setupTimePickerHeader(
+        picker: android.widget.TimePicker,
+        confirmationAccent: Int?,
+        palette: SettingsThemePalette
+    ) {
+        val headerId = picker.resources.getIdentifier("time_header", "id", "android")
+        val headerView = if (headerId != 0) picker.findViewById<View>(headerId) else null
+        val headerBgColor = when {
+            palette.isPureBlack -> 0xFF1A1D24.toInt()
+            palette.isDark -> 0xFF242730.toInt()
+            else -> 0xFFF0F2F6.toInt()
+        }
+        if (headerView != null) {
+            val radius = 12f * picker.resources.displayMetrics.density
+            val bg = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = radius
+                setColor(headerBgColor)
+            }
+            headerView.background = bg
+        }
+
+        val hoursId = picker.resources.getIdentifier("hours", "id", "android")
+        val minutesId = picker.resources.getIdentifier("minutes", "id", "android")
+        val separatorId = picker.resources.getIdentifier("separator", "id", "android")
+        val hoursView = if (hoursId != 0) picker.findViewById<TextView>(hoursId) else null
+        val minutesView = if (minutesId != 0) picker.findViewById<TextView>(minutesId) else null
+        val separatorView = if (separatorId != 0) picker.findViewById<TextView>(separatorId) else null
+
+        val unselectedColor = if (palette.isDark) 0x8AFFFFFF.toInt() else 0x8A000000.toInt()
+        val accent = if (confirmationAccent != null && !isGreyColor(confirmationAccent)) {
+            confirmationAccent
+        } else {
+            if (palette.isDark) 0xFFE0E0E0.toInt() else 0xFF424242.toInt()
+        }
+        val activeColor = ensureContrast(accent, headerBgColor, 3.0)
+
+        val states = arrayOf(
+            intArrayOf(android.R.attr.state_selected),
+            intArrayOf()
+        )
+        val csl = ColorStateList(states, intArrayOf(activeColor, unselectedColor))
+
+        hoursView?.setTextColor(csl)
+        minutesView?.setTextColor(csl)
+        separatorView?.setTextColor(unselectedColor)
+    }
+
+    internal fun isGreyColor(color: Int): Boolean {
+        val rgb = color and 0x00FFFFFF
+        for (idx in 17..19) {
+            if (rgb == org.isoron.uhabits.core.models.PaletteColor.LIGHT_PALETTE_RGB[idx] ||
+                rgb == org.isoron.uhabits.core.models.PaletteColor.DARK_PALETTE_RGB[idx]) {
+                return true
+            }
+        }
+        val r = ((color shr 16) and 0xFF) / 255.0f
+        val g = ((color shr 8) and 0xFF) / 255.0f
+        val b = (color and 0xFF) / 255.0f
+        val max = maxOf(r, maxOf(g, b))
+        val min = minOf(r, minOf(g, b))
+        val delta = max - min
+        if (delta == 0f) return true
+        val l = (max + min) / 2f
+        val s = if (l <= 0.5f) delta / (max + min) else delta / (2f - max - min)
+        return s < 0.12f
+    }
+
+    internal fun findClosestPresetIndex(color: Int, isDark: Boolean): Int {
+        val rgb = color and 0x00FFFFFF
+        for (i in 0..19) {
+            if (rgb == org.isoron.uhabits.core.models.PaletteColor.LIGHT_PALETTE_RGB[i] ||
+                rgb == org.isoron.uhabits.core.models.PaletteColor.DARK_PALETTE_RGB[i]) {
+                return i
+            }
+        }
+        val targetPalette = if (isDark) {
+            org.isoron.uhabits.core.models.PaletteColor.DARK_PALETTE_RGB
+        } else {
+            org.isoron.uhabits.core.models.PaletteColor.LIGHT_PALETTE_RGB
+        }
+        val tr = (rgb shr 16) and 0xFF
+        val tg = (rgb shr 8) and 0xFF
+        val tb = rgb and 0xFF
+        var bestIndex = 8
+        var bestDist = Long.MAX_VALUE
+        for (i in targetPalette.indices) {
+            val pr = (targetPalette[i] shr 16) and 0xFF
+            val pg = (targetPalette[i] shr 8) and 0xFF
+            val pb = targetPalette[i] and 0xFF
+            val dr = tr - pr
+            val dg = tg - pg
+            val db = tb - pb
+            val dist = (dr * dr * 2 + dg * dg * 4 + db * db * 3).toLong()
+            if (dist < bestDist) {
+                bestDist = dist
+                bestIndex = i
+            }
+        }
+        return bestIndex
+    }
+
+    internal fun resolveTimePickerOverlay(color: Int?, isDark: Boolean): Int {
+        if (color == null) return R.style.UHabitPlatformTimePickerOverlay
+        val preset = findClosestPresetIndex(color, isDark)
+        return if (isDark) {
+            when (preset) {
+                0 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset0
+                1 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset1
+                2 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset2
+                3 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset3
+                4 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset4
+                5 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset5
+                6 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset6
+                7 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset7
+                8 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset8
+                9 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset9
+                10 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset10
+                11 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset11
+                12 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset12
+                13 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset13
+                14 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset14
+                15 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset15
+                16 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset16
+                17 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset17
+                18 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset18
+                19 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset19
+                else -> R.style.UHabitPlatformTimePickerOverlay
+            }
+        } else {
+            when (preset) {
+                0 -> R.style.UHabitPlatformTimePickerOverlay_Preset0
+                1 -> R.style.UHabitPlatformTimePickerOverlay_Preset1
+                2 -> R.style.UHabitPlatformTimePickerOverlay_Preset2
+                3 -> R.style.UHabitPlatformTimePickerOverlay_Preset3
+                4 -> R.style.UHabitPlatformTimePickerOverlay_Preset4
+                5 -> R.style.UHabitPlatformTimePickerOverlay_Preset5
+                6 -> R.style.UHabitPlatformTimePickerOverlay_Preset6
+                7 -> R.style.UHabitPlatformTimePickerOverlay_Preset7
+                8 -> R.style.UHabitPlatformTimePickerOverlay_Preset8
+                9 -> R.style.UHabitPlatformTimePickerOverlay_Preset9
+                10 -> R.style.UHabitPlatformTimePickerOverlay_Preset10
+                11 -> R.style.UHabitPlatformTimePickerOverlay_Preset11
+                12 -> R.style.UHabitPlatformTimePickerOverlay_Preset12
+                13 -> R.style.UHabitPlatformTimePickerOverlay_Preset13
+                14 -> R.style.UHabitPlatformTimePickerOverlay_Preset14
+                15 -> R.style.UHabitPlatformTimePickerOverlay_Preset15
+                16 -> R.style.UHabitPlatformTimePickerOverlay_Preset16
+                17 -> R.style.UHabitPlatformTimePickerOverlay_Preset17
+                18 -> R.style.UHabitPlatformTimePickerOverlay_Preset18
+                19 -> R.style.UHabitPlatformTimePickerOverlay_Preset19
+                else -> R.style.UHabitPlatformTimePickerOverlay
+            }
+        }
+    }
+
+    internal fun calculateLuminance(color: Int): Double {
+        fun channel(c: Int): Double {
+            val sc = (c and 0xFF) / 255.0
+            return if (sc <= 0.03928) sc / 12.92 else Math.pow((sc + 0.055) / 1.055, 2.4)
+        }
+        val r = channel(color shr 16)
+        val g = channel(color shr 8)
+        val b = channel(color)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    internal fun calculateContrast(foreground: Int, background: Int): Double {
+        val l1 = calculateLuminance(foreground)
+        val l2 = calculateLuminance(background)
+        return (maxOf(l1, l2) + 0.05) / (minOf(l1, l2) + 0.05)
+    }
+
+    internal fun hslToRgb(h: Float, s: Float, l: Float): Int {
+        val c = (1f - kotlin.math.abs(2f * l - 1f)) * s
+        val m = l - c / 2f
+        val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+        val (r1, g1, b1) = when ((h / 60f).toInt()) {
+            0 -> Triple(c, x, 0f)
+            1 -> Triple(x, c, 0f)
+            2 -> Triple(0f, c, x)
+            3 -> Triple(0f, x, c)
+            4 -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        val ir = kotlin.math.round((r1 + m) * 255f).toInt().coerceIn(0, 255)
+        val ig = kotlin.math.round((g1 + m) * 255f).toInt().coerceIn(0, 255)
+        val ib = kotlin.math.round((b1 + m) * 255f).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (ir shl 16) or (ig shl 8) or ib
+    }
+
+    internal fun ensureContrast(color: Int, surface: Int, minContrast: Double = 4.5): Int {
+        val opaque = (color and 0x00FFFFFF) or (0xFF shl 24)
+        val opaqueSurface = (surface and 0x00FFFFFF) or (0xFF shl 24)
+        if (calculateContrast(opaque, opaqueSurface) >= minContrast) {
+            return opaque
+        }
+        val r = ((opaque shr 16) and 0xFF) / 255.0f
+        val g = ((opaque shr 8) and 0xFF) / 255.0f
+        val b = (opaque and 0xFF) / 255.0f
+        val max = maxOf(r, maxOf(g, b))
+        val min = minOf(r, minOf(g, b))
+        val delta = max - min
+        var l = (max + min) / 2f
+        val s = if (delta == 0f) 0f else if (l <= 0.5f) delta / (max + min) else delta / (2f - max - min)
+        val h = when {
+            delta == 0f -> 0f
+            max == r -> (((g - b) / delta) % 6f) * 60f
+            max == g -> (((b - r) / delta) + 2f) * 60f
+            else -> (((r - g) / delta) + 4f) * 60f
+        }.let { if (it < 0f) it + 360f else it }
+
+        val isLightSurface = calculateLuminance(opaqueSurface) > 0.5
+
+        for (i in 0..25) {
+            if (isLightSurface) {
+                l = (l - 0.03f).coerceAtLeast(0f)
+            } else {
+                l = (l + 0.03f).coerceAtMost(1f)
+            }
+            val adjusted = hslToRgb(h, s, l)
+            if (calculateContrast(adjusted, opaqueSurface) >= minContrast) {
+                return adjusted
+            }
+        }
+        return if (isLightSurface) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
     }
 
     fun showSimpleListDialog(

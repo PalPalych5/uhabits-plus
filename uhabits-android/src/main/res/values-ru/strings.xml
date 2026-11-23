@@ -769,8 +769,8 @@
     <string name="settings_section_layout_mode_title">Стиль секций</string>
     <string name="settings_section_layout_cards">Карточки</string>
     <string name="settings_section_layout_classic">Классический (на всю ширину)</string>
-    <string name="settings_show_habit_card_borders_title">Окантовки карточек</string>
-    <string name="settings_show_habit_card_borders_summary">Показывать тонкие рамки вокруг карточек</string>
+    <string name="settings_show_habit_card_borders_title">Границы и разделители</string>
+    <string name="settings_show_habit_card_borders_summary">Показывать рамки карточек и разделители в классическом виде</string>
     <string name="statistics_daily_overview_title">Сводка дня</string>
     <string name="statistics_weekly_overview_title">Сводка за неделю</string>
     <string name="statistics_monthly_overview_title">Сводка за месяц</string>

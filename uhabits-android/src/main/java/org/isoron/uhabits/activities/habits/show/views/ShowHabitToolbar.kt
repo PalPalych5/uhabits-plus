@@ -79,7 +79,7 @@ internal fun ShowHabitToolbar(
                     painter = painterResource(R.drawable.ic_settings_back),
                     contentDescription = stringResource(R.string.settings_back),
                     tint = tint,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
             BasicText(
@@ -94,7 +94,7 @@ internal fun ShowHabitToolbar(
                     painter = painterResource(R.drawable.ic_toolbar_edit),
                     contentDescription = stringResource(R.string.edit),
                     tint = tint,
-                    modifier = Modifier.offset(x = 2.dp).size(24.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
             ToolbarIconButton(
@@ -111,7 +111,7 @@ internal fun ShowHabitToolbar(
                     painter = painterResource(R.drawable.ic_toolbar_more_vertical),
                     contentDescription = stringResource(R.string.today_show_more),
                     tint = tint,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }

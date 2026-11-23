@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -34,9 +35,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -207,6 +210,7 @@ internal fun MainWorkspaceSidebar(
 @Composable
 internal fun StatisticsWorkspaceToolbar(onSettings: () -> Unit) {
     val colors = LocalUHabitComposeColors.current
+    val focusManager = LocalFocusManager.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -226,13 +230,20 @@ internal fun StatisticsWorkspaceToolbar(onSettings: () -> Unit) {
             modifier = Modifier.weight(1f).padding(start = 16.dp)
         )
         Box(
-            Modifier.size(48.dp).clickable(role = Role.Button, onClick = onSettings),
+            Modifier
+                .padding(end = 4.dp)
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button) {
+                    focusManager.clearFocus()
+                    onSettings()
+                },
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 painterResource(R.drawable.ic_nav_settings),
                 stringResource(R.string.settings),
-                Modifier.size(24.dp),
+                Modifier.size(22.dp),
                 tint = colors.secondaryColor
             )
         }

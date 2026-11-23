@@ -264,8 +264,11 @@ internal fun SkipDayDialogContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(colors.surfaceVariantColor.copy(alpha = 0.65f))
-                        .border(1.dp, colors.borderColor, RoundedCornerShape(10.dp))
+                        .background(colors.surfaceVariantColor.copy(alpha = if (colors.isDark) 0.35f else 0.5f))
+                        .border(
+                            BorderStroke(0.5.dp, colors.borderColor.copy(alpha = if (colors.isDark) 0.25f else 0.4f)),
+                            RoundedCornerShape(10.dp)
+                        )
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -420,28 +423,33 @@ private fun SkipScopeSegment(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (selected) colors.accentColor.copy(alpha = 0.14f) else Color.Transparent,
-        shadowElevation = 0.dp,
+    val bg = if (selected) {
+        colors.accentColor.copy(alpha = if (colors.isDark) 0.22f else 0.16f)
+    } else {
+        Color.Transparent
+    }
+    val textColor = if (selected) {
+        if (colors.isDark) colors.foregroundColor else colors.accentColor
+    } else {
+        colors.secondaryColor
+    }
+    Box(
         modifier = modifier
             .heightIn(min = 34.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                color = if (selected) colors.foregroundColor else colors.secondaryColor,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -452,35 +460,39 @@ private fun SkipSphereChip(
     colors: UHabitComposeColors,
     onToggle: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = if (checked) {
-            colors.accentColor.copy(alpha = 0.16f)
-        } else {
-            colors.surfaceVariantColor.copy(alpha = 0.35f)
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = colors.borderColor.copy(alpha = 0.5f),
-        ),
-        shadowElevation = 0.dp,
+    val chipBg = if (checked) {
+        colors.accentColor.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+    } else {
+        colors.surfaceVariantColor.copy(alpha = if (colors.isDark) 0.30f else 0.45f)
+    }
+    val chipText = if (checked) {
+        if (colors.isDark) colors.foregroundColor else colors.accentColor
+    } else {
+        colors.secondaryColor
+    }
+    val chipBorder = if (checked) {
+        BorderStroke(0.5.dp, colors.accentColor.copy(alpha = 0.35f))
+    } else {
+        BorderStroke(0.5.dp, colors.borderColor.copy(alpha = if (colors.isDark) 0.15f else 0.25f))
+    }
+
+    Box(
         modifier = Modifier
             .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onToggle),
+            .background(chipBg)
+            .border(chipBorder, RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                color = if (checked) colors.foregroundColor else colors.secondaryColor,
-                fontSize = 12.sp,
-                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = label,
+            color = chipText,
+            fontSize = 12.sp,
+            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

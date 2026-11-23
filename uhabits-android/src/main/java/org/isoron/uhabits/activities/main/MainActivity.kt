@@ -125,10 +125,16 @@ class MainActivity : AppCompatActivity(), MainNavigationHost, SettingsActionHand
         binding.root.applyRootViewInsets()
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(binding.bottomNavigationContainer) { view, insets ->
             val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-            val ime = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())
-            binding.bottomNavigation.visibility = if ((taskQuickAddActive || habitsSearchActive) &&
-                insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())) View.GONE else View.VISIBLE
-            view.setPadding(0, 0, 0, maxOf(bars.bottom, ime.bottom))
+            val imeVisible = insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
+            val shouldHide = (taskQuickAddActive || habitsSearchActive) && imeVisible
+            val targetVisibility = if (shouldHide) View.GONE else View.VISIBLE
+            if (view.visibility != targetVisibility) {
+                view.visibility = targetVisibility
+            }
+            if (binding.bottomNavigation.visibility != targetVisibility) {
+                binding.bottomNavigation.visibility = targetVisibility
+            }
+            view.setPadding(0, 0, 0, bars.bottom)
             insets
         }
         setContentView(binding.root)
@@ -681,6 +687,7 @@ class MainActivity : AppCompatActivity(), MainNavigationHost, SettingsActionHand
     override fun onResume() {
         super.onResume()
         isBottomTabTransitionRunning = false
+        binding.workspaceSecondaryToolbar.clearFocus()
         startMidnightTimer()
         requestNotificationPermissionAndSchedule()
         appComponent.taskRunner.run {
@@ -747,6 +754,10 @@ class MainActivity : AppCompatActivity(), MainNavigationHost, SettingsActionHand
     fun setTaskQuickAddActive(active: Boolean) {
         if (taskQuickAddActive == active) return
         taskQuickAddActive = active
+        if (!active) {
+            binding.bottomNavigationContainer.visibility = View.VISIBLE
+            binding.bottomNavigation.visibility = View.VISIBLE
+        }
         androidx.core.view.ViewCompat.getRootWindowInsets(binding.bottomNavigationContainer)?.let {
             androidx.core.view.ViewCompat.dispatchApplyWindowInsets(binding.bottomNavigationContainer, it)
         }
@@ -755,6 +766,10 @@ class MainActivity : AppCompatActivity(), MainNavigationHost, SettingsActionHand
     fun setHabitsSearchActive(active: Boolean) {
         if (habitsSearchActive == active) return
         habitsSearchActive = active
+        if (!active) {
+            binding.bottomNavigationContainer.visibility = View.VISIBLE
+            binding.bottomNavigation.visibility = View.VISIBLE
+        }
         androidx.core.view.ViewCompat.getRootWindowInsets(binding.bottomNavigationContainer)?.let {
             androidx.core.view.ViewCompat.dispatchApplyWindowInsets(binding.bottomNavigationContainer, it)
         }

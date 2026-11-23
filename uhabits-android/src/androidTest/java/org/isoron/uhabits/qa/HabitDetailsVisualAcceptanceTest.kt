@@ -16,14 +16,17 @@ import org.isoron.uhabits.BuildConfig
 import org.isoron.uhabits.HabitsApplication
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.views.FrequencyChartRenderer
+import org.isoron.uhabits.activities.habits.edit.EditHabitActivity
 import org.isoron.uhabits.activities.habits.show.ShowHabitActivity
 import org.isoron.uhabits.activities.main.MainActivity
 import org.isoron.uhabits.core.containers.session.DatasetCapabilities
 import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.Frequency
 import org.isoron.uhabits.core.models.HabitList
+import org.isoron.uhabits.core.models.HabitType
 import org.isoron.uhabits.core.models.PaletteColor
 import org.isoron.uhabits.core.preferences.Preferences
+import org.isoron.uhabits.core.ui.ThemeSwitcher
 import org.isoron.uhabits.intents.IntentFactory
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,7 +45,13 @@ class HabitDetailsVisualAcceptanceTest {
         check(BuildConfig.DEBUG && avd.matches(Regex("UHabit_Temp_[a-f0-9]{32}")))
         check(device.executeShellCommand("getprop ro.boot.qemu.avd_name").trim() == avd)
         check(Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1)
-        val wifiStatus = device.executeShellCommand("cmd wifi status")
+        var wifiStatus = device.executeShellCommand("cmd wifi status")
+        if (!wifiStatus.contains("Wifi is disabled", ignoreCase = true)) {
+            device.executeShellCommand("svc wifi disable")
+            device.executeShellCommand("cmd wifi set-wifi-enabled disabled")
+            SystemClock.sleep(1500)
+            wifiStatus = device.executeShellCommand("cmd wifi status")
+        }
         check(wifiStatus.contains("Wifi is disabled", ignoreCase = true)) { wifiStatus }
         val original = HabitsApplication.component
         check(original.habitList.size() == 0)
@@ -77,20 +86,41 @@ class HabitDetailsVisualAcceptanceTest {
             color = PaletteColor(8)
             frequency = Frequency.DAILY
         }
+        val coralHabit = model.buildHabit().apply {
+            name = "QA Coral Habit"
+            color = PaletteColor(1)
+            frequency = Frequency.DAILY
+        }
+        val greyHabit = model.buildHabit().apply {
+            name = "QA Grey Habit"
+            color = PaletteColor(18)
+            frequency = Frequency.DAILY
+        }
+        val minuteHabit = model.buildHabit().apply {
+            name = "QA Minute Focus Habit"
+            type = HabitType.NUMERICAL
+            unit = "мин"
+            targetValue = 25.0
+            color = PaletteColor(8)
+            frequency = Frequency.DAILY
+        }
         instrumentation.runOnMainSync {
             prefs.isFirstRun = false
             prefs.theme = 2
             prefs.defaultPrimaryOrder = HabitList.Order.BY_POSITION
             component.habitList.add(habit)
+            component.habitList.add(coralHabit)
+            component.habitList.add(greyHabit)
+            component.habitList.add(minuteHabit)
             for (i in 0 until 25) {
                 val start = 1 + i * 10
                 val length = 2 + (i % 7)
                 repeat(length) { habit.originalEntries.add(Entry(today.plus(-(start + it)), Entry.YES_MANUAL)) }
             }
             habit.recompute()
-            repeat(33) { index ->
+            repeat(31) { index ->
                 component.habitList.add(model.buildHabit().apply {
-                    name = "QA " + (index + 2) + " Practice with a longer name"
+                    name = "QA " + (index + 4) + " Practice with a longer name"
                     color = PaletteColor(index % 16)
                     frequency = Frequency.DAILY
                 })
@@ -98,13 +128,51 @@ class HabitDetailsVisualAcceptanceTest {
         }
 
         for (mode in listOf(Preferences.SECTION_LAYOUT_CLASSIC, Preferences.SECTION_LAYOUT_CARDS)) {
-            instrumentation.runOnMainSync { prefs.sectionLayoutMode = mode; prefs.showHabitCardBorders = true }
-            ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use {
-                check(device.wait(Until.hasObject(By.text(habit.name)), 15000))
-                capture("list-$mode")
-                if (mode == Preferences.SECTION_LAYOUT_CARDS) {
-                    instrumentation.runOnMainSync { prefs.showHabitCardBorders = false }
-                    capture("list-cards-without-borders")
+            for (borders in listOf(true, false)) {
+                instrumentation.runOnMainSync {
+                    prefs.sectionLayoutMode = mode
+                    prefs.showHabitCardBorders = borders
+                }
+                ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use {
+                    check(device.wait(Until.hasObject(By.text(habit.name)), 15000))
+                    val suffix = if (borders) "with-borders" else "without-borders"
+                    capture("list-$mode-$suffix")
+                    if (borders && mode == Preferences.SECTION_LAYOUT_CLASSIC) {
+                        capture("list-$mode")
+                    } else if (borders && mode == Preferences.SECTION_LAYOUT_CARDS) {
+                        capture("list-$mode")
+                    } else if (!borders && mode == Preferences.SECTION_LAYOUT_CARDS) {
+                        capture("list-cards-without-borders")
+                    } else if (!borders && mode == Preferences.SECTION_LAYOUT_CLASSIC) {
+                        capture("list-classic-without-dividers")
+                    }
+                }
+            }
+        }
+
+        instrumentation.runOnMainSync {
+            prefs.sectionLayoutMode = Preferences.SECTION_LAYOUT_CLASSIC
+            prefs.showHabitCardBorders = false
+        }
+        ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use {
+            check(device.wait(Until.hasObject(By.text(habit.name)), 15000))
+            val moreDesc = app.getString(R.string.containers_more)
+            val searchBtn = device.findObject(By.desc(moreDesc))
+            if (searchBtn != null) {
+                searchBtn.click()
+                val searchItem = device.wait(Until.findObject(By.text(Pattern.compile("(?i)поиск|search"))), 4000)
+                if (searchItem != null) {
+                    searchItem.click()
+                    device.wait(Until.hasObject(By.text(app.getString(R.string.search_habits))), 5000)
+                    capture("search-active-ime")
+                    val cancelBtn = device.findObject(By.desc(app.getString(android.R.string.cancel)))
+                    if (cancelBtn != null) {
+                        cancelBtn.click()
+                    } else {
+                        device.pressBack()
+                    }
+                    device.wait(Until.hasObject(By.text(habit.name)), 5000)
+                    capture("search-dismissed-restored")
                 }
             }
         }
@@ -171,6 +239,50 @@ class HabitDetailsVisualAcceptanceTest {
             capture("editor-reminder")
             check(tooltipFailures.isEmpty()) { tooltipFailures.joinToString() }
             device.pressBack()
+            device.pressBack()
+        }
+
+        ActivityScenario.launch<EditHabitActivity>(
+            IntentFactory().startEditActivity(app, minuteHabit)
+        ).use {
+            val orgSection = Pattern.compile("(?i)организация.*время|organization.*time")
+            repeat(6) { if (!device.hasObject(By.text(orgSection))) swipeUp() }
+            capture("editor-organization-focus")
+            val advFocus = Pattern.compile("(?i)расширенный учёт фокуса|advanced focus")
+            val advBtn = device.findObject(By.text(advFocus))
+            if (advBtn != null) {
+                advBtn.click()
+                capture("editor-organization-focus-expanded")
+            }
+        }
+
+        val testHabits = listOf(
+            "teal" to habit,
+            "coral" to coralHabit,
+            "grey" to greyHabit
+        )
+        val testThemes = listOf(
+            "light" to Pair(ThemeSwitcher.THEME_LIGHT, false),
+            "dark" to Pair(ThemeSwitcher.THEME_DARK, false),
+            "amoled" to Pair(ThemeSwitcher.THEME_DARK, true)
+        )
+        for ((colorName, targetHabit) in testHabits) {
+            for ((themeName, themeConfig) in testThemes) {
+                instrumentation.runOnMainSync {
+                    prefs.theme = themeConfig.first
+                    prefs.isPureBlackEnabled = themeConfig.second
+                }
+                ActivityScenario.launch<EditHabitActivity>(
+                    IntentFactory().startEditActivity(app, targetHabit)
+                ).use {
+                    val reminder = app.getString(R.string.reminder)
+                    repeat(5) { if (!device.hasObject(By.text(reminder))) swipeUp() }
+                    text(reminder).click()
+                    text(app.getString(android.R.string.ok))
+                    capture("timepicker-$colorName-$themeName")
+                    device.pressBack()
+                }
+            }
         }
     }
 }
