@@ -1098,4 +1098,8 @@
     <string name="streak_top_count">Топ %1$d</string>
     <string name="streak_count_all">Все</string>
     <string name="habit_picker_no_area">Без сферы</string>
+    <string name="time_hours">Часы</string>
+    <string name="time_minutes">Минуты</string>
+    <string name="switch_to_clock_dial">Переключить на циферблат</string>
+    <string name="switch_to_keyboard">Переключить на ввод с клавиатуры</string>
 </resources>

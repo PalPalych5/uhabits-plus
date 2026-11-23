@@ -683,22 +683,54 @@
     </style>
 
     <item type="id" name="habit_details_content" />
+
+    <!-- UHabit TimePicker Widget Styles -->
+    <style name="Widget.UHabit.TimePicker.Light" parent="android:Widget.Material.Light.TimePicker">
+        <item name="android:numbersBackgroundColor">#F1F3F5</item>
+        <item name="android:numbersTextColor">@color/timepicker_numbers_text_dark_on_light</item>
+        <item name="android:numbersInnerTextColor">@color/timepicker_numbers_inner_text_dark_on_light</item>
+        <item name="android:numbersSelectorColor">?android:attr/colorAccent</item>
+        <item name="android:headerBackground">@android:color/transparent</item>
+    </style>
+
+    <style name="Widget.UHabit.TimePicker.Light.LightAccent" parent="Widget.UHabit.TimePicker.Light">
+        <item name="android:numbersTextColor">@color/timepicker_numbers_text_light_on_light</item>
+        <item name="android:numbersInnerTextColor">@color/timepicker_numbers_inner_text_light_on_light</item>
+    </style>
+
+    <style name="Widget.UHabit.TimePicker.Dark" parent="android:Widget.Material.TimePicker">
+        <item name="android:numbersBackgroundColor">#2A2D35</item>
+        <item name="android:numbersTextColor">@color/timepicker_numbers_text_dark_theme</item>
+        <item name="android:numbersInnerTextColor">@color/timepicker_numbers_inner_text_dark_theme</item>
+        <item name="android:numbersSelectorColor">?android:attr/colorAccent</item>
+        <item name="android:headerBackground">@android:color/transparent</item>
+    </style>
+
+    <style name="Widget.UHabit.TimePicker.Amoled" parent="android:Widget.Material.TimePicker">
+        <item name="android:numbersBackgroundColor">#1E2026</item>
+        <item name="android:numbersTextColor">@color/timepicker_numbers_text_dark_theme</item>
+        <item name="android:numbersInnerTextColor">@color/timepicker_numbers_inner_text_dark_theme</item>
+        <item name="android:numbersSelectorColor">?android:attr/colorAccent</item>
+        <item name="android:headerBackground">@android:color/transparent</item>
+    </style>
+
     <style name="UHabitPlatformTimePickerOverlay">
         <item name="android:colorAccent">@color/grey_600</item>
         <item name="android:colorControlActivated">@color/grey_600</item>
+        <item name="android:timePickerStyle">@style/Widget.UHabit.TimePicker.Light</item>
     </style>
 
     <!-- Dynamic Habit TimePicker Overlays (Light) -->
     <style name="UHabitPlatformTimePickerOverlay.Preset0"><item name="android:colorAccent">#D32F2F</item><item name="android:colorControlActivated">#D32F2F</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Preset1"><item name="android:colorAccent">#E64A19</item><item name="android:colorControlActivated">#E64A19</item></style>
-    <style name="UHabitPlatformTimePickerOverlay.Preset2"><item name="android:colorAccent">#F57C00</item><item name="android:colorControlActivated">#F57C00</item></style>
-    <style name="UHabitPlatformTimePickerOverlay.Preset3"><item name="android:colorAccent">#FF8F00</item><item name="android:colorControlActivated">#FF8F00</item></style>
-    <style name="UHabitPlatformTimePickerOverlay.Preset4"><item name="android:colorAccent">#F9A825</item><item name="android:colorControlActivated">#F9A825</item></style>
-    <style name="UHabitPlatformTimePickerOverlay.Preset5"><item name="android:colorAccent">#AFB42B</item><item name="android:colorControlActivated">#AFB42B</item></style>
-    <style name="UHabitPlatformTimePickerOverlay.Preset6"><item name="android:colorAccent">#7CB342</item><item name="android:colorControlActivated">#7CB342</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Preset2"><item name="android:colorAccent">#F57C00</item><item name="android:colorControlActivated">#F57C00</item><item name="android:timePickerStyle">@style/Widget.UHabit.TimePicker.Light.LightAccent</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Preset3"><item name="android:colorAccent">#FF8F00</item><item name="android:colorControlActivated">#FF8F00</item><item name="android:timePickerStyle">@style/Widget.UHabit.TimePicker.Light.LightAccent</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Preset4"><item name="android:colorAccent">#F9A825</item><item name="android:colorControlActivated">#F9A825</item><item name="android:timePickerStyle">@style/Widget.UHabit.TimePicker.Light.LightAccent</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Preset5"><item name="android:colorAccent">#AFB42B</item><item name="android:colorControlActivated">#AFB42B</item><item name="android:timePickerStyle">@style/Widget.UHabit.TimePicker.Light.LightAccent</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Preset6"><item name="android:colorAccent">#7CB342</item><item name="android:colorControlActivated">#7CB342</item><item name="android:timePickerStyle">@style/Widget.UHabit.TimePicker.Light.LightAccent</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Preset7"><item name="android:colorAccent">#388E3C</item><item name="android:colorControlActivated">#388E3C</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Preset8"><item name="android:colorAccent">#00897B</item><item name="android:colorControlActivated">#00897B</item></style>
-    <style name="UHabitPlatformTimePickerOverlay.Preset9"><item name="android:colorAccent">#00ACC1</item><item name="android:colorControlActivated">#00ACC1</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Preset9"><item name="android:colorAccent">#00ACC1</item><item name="android:colorControlActivated">#00ACC1</item><item name="android:timePickerStyle">@style/Widget.UHabit.TimePicker.Light.LightAccent</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Preset10"><item name="android:colorAccent">#039BE5</item><item name="android:colorControlActivated">#039BE5</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Preset11"><item name="android:colorAccent">#1976D2</item><item name="android:colorControlActivated">#1976D2</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Preset12"><item name="android:colorAccent">#303F9F</item><item name="android:colorControlActivated">#303F9F</item></style>
@@ -711,7 +743,11 @@
     <style name="UHabitPlatformTimePickerOverlay.Preset19"><item name="android:colorAccent">#9E9E9E</item><item name="android:colorControlActivated">#9E9E9E</item></style>
 
     <!-- Dynamic Habit TimePicker Overlays (Dark) -->
-    <style name="UHabitPlatformTimePickerOverlay.Dark" parent="UHabitPlatformTimePickerOverlay" />
+    <style name="UHabitPlatformTimePickerOverlay.Dark" parent="UHabitPlatformTimePickerOverlay">
+        <item name="android:colorAccent">#E0E0E0</item>
+        <item name="android:colorControlActivated">#E0E0E0</item>
+        <item name="android:timePickerStyle">@style/Widget.UHabit.TimePicker.Dark</item>
+    </style>
     <style name="UHabitPlatformTimePickerOverlay.Dark.Preset0"><item name="android:colorAccent">#EF9A9A</item><item name="android:colorControlActivated">#EF9A9A</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Dark.Preset1"><item name="android:colorAccent">#FFAB91</item><item name="android:colorControlActivated">#FFAB91</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Dark.Preset2"><item name="android:colorAccent">#FFCC80</item><item name="android:colorControlActivated">#FFCC80</item></style>
@@ -732,4 +768,31 @@
     <style name="UHabitPlatformTimePickerOverlay.Dark.Preset17"><item name="android:colorAccent">#F5F5F5</item><item name="android:colorControlActivated">#F5F5F5</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Dark.Preset18"><item name="android:colorAccent">#E0E0E0</item><item name="android:colorControlActivated">#E0E0E0</item></style>
     <style name="UHabitPlatformTimePickerOverlay.Dark.Preset19"><item name="android:colorAccent">#9E9E9E</item><item name="android:colorControlActivated">#9E9E9E</item></style>
+
+    <!-- Dynamic Habit TimePicker Overlays (AMOLED) -->
+    <style name="UHabitPlatformTimePickerOverlay.Amoled" parent="UHabitPlatformTimePickerOverlay.Dark">
+        <item name="android:colorAccent">#E0E0E0</item>
+        <item name="android:colorControlActivated">#E0E0E0</item>
+        <item name="android:timePickerStyle">@style/Widget.UHabit.TimePicker.Amoled</item>
+    </style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset0"><item name="android:colorAccent">#EF9A9A</item><item name="android:colorControlActivated">#EF9A9A</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset1"><item name="android:colorAccent">#FFAB91</item><item name="android:colorControlActivated">#FFAB91</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset2"><item name="android:colorAccent">#FFCC80</item><item name="android:colorControlActivated">#FFCC80</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset3"><item name="android:colorAccent">#FFECB3</item><item name="android:colorControlActivated">#FFECB3</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset4"><item name="android:colorAccent">#FFF59D</item><item name="android:colorControlActivated">#FFF59D</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset5"><item name="android:colorAccent">#E6EE9C</item><item name="android:colorControlActivated">#E6EE9C</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset6"><item name="android:colorAccent">#C5E1A5</item><item name="android:colorControlActivated">#C5E1A5</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset7"><item name="android:colorAccent">#69F0AE</item><item name="android:colorControlActivated">#69F0AE</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset8"><item name="android:colorAccent">#80CBC4</item><item name="android:colorControlActivated">#80CBC4</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset9"><item name="android:colorAccent">#80DEEA</item><item name="android:colorControlActivated">#80DEEA</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset10"><item name="android:colorAccent">#81D4FA</item><item name="android:colorControlActivated">#81D4FA</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset11"><item name="android:colorAccent">#64B5F6</item><item name="android:colorControlActivated">#64B5F6</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset12"><item name="android:colorAccent">#9FA8DA</item><item name="android:colorControlActivated">#9FA8DA</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset13"><item name="android:colorAccent">#B39DDB</item><item name="android:colorControlActivated">#B39DDB</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset14"><item name="android:colorAccent">#CE93D8</item><item name="android:colorControlActivated">#CE93D8</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset15"><item name="android:colorAccent">#F48FB1</item><item name="android:colorControlActivated">#F48FB1</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset16"><item name="android:colorAccent">#BCAAA4</item><item name="android:colorControlActivated">#BCAAA4</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset17"><item name="android:colorAccent">#F5F5F5</item><item name="android:colorControlActivated">#F5F5F5</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset18"><item name="android:colorAccent">#E0E0E0</item><item name="android:colorControlActivated">#E0E0E0</item></style>
+    <style name="UHabitPlatformTimePickerOverlay.Amoled.Preset19"><item name="android:colorAccent">#9E9E9E</item><item name="android:colorControlActivated">#9E9E9E</item></style>
 </resources>

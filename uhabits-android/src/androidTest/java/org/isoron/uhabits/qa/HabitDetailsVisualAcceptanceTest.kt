@@ -15,6 +15,7 @@ import org.isoron.platform.time.getToday
 import org.isoron.uhabits.BuildConfig
 import org.isoron.uhabits.HabitsApplication
 import org.isoron.uhabits.R
+import org.isoron.uhabits.activities.common.dialogs.CustomDialogs
 import org.isoron.uhabits.activities.common.views.FrequencyChartRenderer
 import org.isoron.uhabits.activities.habits.edit.EditHabitActivity
 import org.isoron.uhabits.activities.habits.show.ShowHabitActivity
@@ -96,6 +97,16 @@ class HabitDetailsVisualAcceptanceTest {
             color = PaletteColor(18)
             frequency = Frequency.DAILY
         }
+        val yellowHabit = model.buildHabit().apply {
+            name = "QA Yellow Habit"
+            color = PaletteColor(4)
+            frequency = Frequency.DAILY
+        }
+        val indigoHabit = model.buildHabit().apply {
+            name = "QA Indigo Habit"
+            color = PaletteColor(12)
+            frequency = Frequency.DAILY
+        }
         val minuteHabit = model.buildHabit().apply {
             name = "QA Minute Focus Habit"
             type = HabitType.NUMERICAL
@@ -111,6 +122,8 @@ class HabitDetailsVisualAcceptanceTest {
             component.habitList.add(habit)
             component.habitList.add(coralHabit)
             component.habitList.add(greyHabit)
+            component.habitList.add(yellowHabit)
+            component.habitList.add(indigoHabit)
             component.habitList.add(minuteHabit)
             for (i in 0 until 25) {
                 val start = 1 + i * 10
@@ -259,7 +272,9 @@ class HabitDetailsVisualAcceptanceTest {
         val testHabits = listOf(
             "teal" to habit,
             "coral" to coralHabit,
-            "grey" to greyHabit
+            "grey" to greyHabit,
+            "yellow" to yellowHabit,
+            "indigo" to indigoHabit
         )
         val testThemes = listOf(
             "light" to Pair(ThemeSwitcher.THEME_LIGHT, false),
@@ -274,13 +289,65 @@ class HabitDetailsVisualAcceptanceTest {
                 }
                 ActivityScenario.launch<EditHabitActivity>(
                     IntentFactory().startEditActivity(app, targetHabit)
-                ).use {
+                ).use { scenario ->
                     val reminder = app.getString(R.string.reminder)
                     repeat(5) { if (!device.hasObject(By.text(reminder))) swipeUp() }
                     text(reminder).click()
                     text(app.getString(android.R.string.ok))
                     capture("timepicker-$colorName-$themeName")
-                    device.pressBack()
+                    if ((colorName == "teal" && themeName == "amoled") || (colorName == "grey" && themeName == "dark") || (colorName == "coral" && themeName == "light")) {
+                        val minutesView = device.findObject(By.res("android", "minutes"))
+                        if (minutesView != null) {
+                            minutesView.click()
+                            capture("timepicker-$colorName-$themeName-minutes")
+                        }
+                        val toggleModeBtn = device.findObject(By.res("android", "toggle_mode"))
+                        if (toggleModeBtn != null) {
+                            toggleModeBtn.click()
+                            SystemClock.sleep(600)
+                            capture("timepicker-$colorName-$themeName-keyboard")
+
+                            val hourText = device.findObject(By.text(Pattern.compile("^\\d{1,2}$")))
+                            hourText?.click()
+                            SystemClock.sleep(600)
+                            capture("timepicker-$colorName-$themeName-keyboard-ime")
+
+                            val toggleToDial = device.findObject(By.desc(Pattern.compile("(?i)switch_to_clock_dial|циферблат|clock")))
+                            if (toggleToDial != null) {
+                                toggleToDial.click()
+                                SystemClock.sleep(400)
+                            }
+                        }
+                    }
+                    val cancelBtn = device.findObject(By.text(app.getString(android.R.string.cancel)))
+                    if (cancelBtn != null) {
+                        cancelBtn.click()
+                    } else {
+                        device.pressBack()
+                    }
+                    SystemClock.sleep(400)
+
+                    if ((colorName == "teal" && themeName == "amoled") || (colorName == "grey" && themeName == "dark")) {
+                        scenario.onActivity { activity ->
+                            CustomDialogs.showTimePickerDialog(
+                                context = activity,
+                                title = activity.getString(R.string.reminder),
+                                initialHour = 20,
+                                initialMinute = 0,
+                                is24Hour = true,
+                                confirmationAccent = activity.androidColor
+                            ) { _: Int, _: Int -> }
+                        }
+                        text(app.getString(android.R.string.ok))
+                        capture("timepicker-$colorName-$themeName-24h-inner")
+                        val innerCancel = device.findObject(By.text(app.getString(android.R.string.cancel)))
+                        if (innerCancel != null) {
+                            innerCancel.click()
+                        } else {
+                            device.pressBack()
+                        }
+                        SystemClock.sleep(300)
+                    }
                 }
             }
         }

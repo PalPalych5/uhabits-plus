@@ -715,7 +715,7 @@ object CustomDialogs {
         onConfirm: (hour: Int, minute: Int) -> Unit
     ): AlertDialog {
         val palette = resolvePalette(context)
-        val styleRes = resolveTimePickerOverlay(confirmationAccent, palette.isDark)
+        val styleRes = resolveTimePickerOverlay(confirmationAccent, palette.isDark, palette.isPureBlack)
         val dialog = MaterialAlertDialogBuilder(context, R.style.CustomTransparentDialogTheme).create()
         val themedContext = androidx.appcompat.view.ContextThemeWrapper(dialog.context, styleRes)
         val picker = LayoutInflater.from(themedContext)
@@ -731,15 +731,18 @@ object CustomDialogs {
             picker.currentMinute = startMinute
         }
         setupTimePickerHeader(picker, confirmationAccent, palette)
-        dialog.showPlatformPicker(
-            title, picker, context.getString(android.R.string.ok), neutralText, onNeutral, confirmationAccent
-        ) {
-            picker.clearFocus()
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                onConfirm(picker.hour, picker.minute)
-            } else {
-                onConfirm(picker.currentHour, picker.currentMinute)
-            }
+        dialog.showPlatformTimePicker(
+            title = title,
+            picker = picker,
+            initialHour = startHour,
+            initialMinute = startMinute,
+            is24Hour = is24Hour,
+            positiveText = context.getString(android.R.string.ok),
+            neutralText = neutralText,
+            onNeutral = onNeutral,
+            confirmationAccent = confirmationAccent
+        ) { hour, minute ->
+            onConfirm(hour, minute)
         }
         return dialog
     }
@@ -751,20 +754,29 @@ object CustomDialogs {
     ) {
         val headerId = picker.resources.getIdentifier("time_header", "id", "android")
         val headerView = if (headerId != 0) picker.findViewById<View>(headerId) else null
-        val headerBgColor = when {
-            palette.isPureBlack -> 0xFF1A1D24.toInt()
-            palette.isDark -> 0xFF242730.toInt()
-            else -> 0xFFF0F2F6.toInt()
+        val surfaceColor = when {
+            palette.isPureBlack -> 0xFF1E2026.toInt()
+            palette.isDark -> 0xFF2A2D35.toInt()
+            else -> 0xFFF1F3F5.toInt()
         }
         if (headerView != null) {
             val radius = 12f * picker.resources.displayMetrics.density
             val bg = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                 cornerRadius = radius
-                setColor(headerBgColor)
+                setColor(surfaceColor)
             }
             headerView.background = bg
         }
+
+        val accent = if (confirmationAccent != null && !isGreyColor(confirmationAccent)) {
+            confirmationAccent
+        } else {
+            if (palette.isDark) 0xFFE0E0E0.toInt() else 0xFF424242.toInt()
+        }
+        val activeColor = ensureContrast(accent, surfaceColor, 3.5)
+
+        applyRadialPickerColors(picker, surfaceColor, accent, palette)
 
         val hoursId = picker.resources.getIdentifier("hours", "id", "android")
         val minutesId = picker.resources.getIdentifier("minutes", "id", "android")
@@ -773,23 +785,85 @@ object CustomDialogs {
         val minutesView = if (minutesId != 0) picker.findViewById<TextView>(minutesId) else null
         val separatorView = if (separatorId != 0) picker.findViewById<TextView>(separatorId) else null
 
-        val unselectedColor = if (palette.isDark) 0x8AFFFFFF.toInt() else 0x8A000000.toInt()
-        val accent = if (confirmationAccent != null && !isGreyColor(confirmationAccent)) {
-            confirmationAccent
-        } else {
-            if (palette.isDark) 0xFFE0E0E0.toInt() else 0xFF424242.toInt()
+        val unselectedColor = when {
+            palette.isPureBlack -> 0xFF80858E.toInt()
+            palette.isDark -> 0xFF8E939B.toInt()
+            else -> 0xFF70757A.toInt()
         }
-        val activeColor = ensureContrast(accent, headerBgColor, 3.0)
 
         val states = arrayOf(
+            intArrayOf(android.R.attr.state_activated),
             intArrayOf(android.R.attr.state_selected),
             intArrayOf()
         )
-        val csl = ColorStateList(states, intArrayOf(activeColor, unselectedColor))
+        val csl = ColorStateList(states, intArrayOf(activeColor, activeColor, unselectedColor))
 
         hoursView?.setTextColor(csl)
         minutesView?.setTextColor(csl)
         separatorView?.setTextColor(unselectedColor)
+
+        if (hoursView != null && !hoursView.isActivated && (minutesView == null || !minutesView.isActivated)) {
+            hoursView.isActivated = true
+        }
+    }
+
+    internal fun getOnAccentColor(accentColor: Int): Int {
+        val darkContrast = calculateContrast(0xFF121418.toInt(), accentColor)
+        val whiteContrast = calculateContrast(0xFFFFFFFF.toInt(), accentColor)
+        return if (darkContrast >= whiteContrast) 0xFF121418.toInt() else 0xFFFFFFFF.toInt()
+    }
+
+    private fun applyRadialPickerColors(
+        picker: android.widget.TimePicker,
+        backgroundColor: Int,
+        selectorColor: Int,
+        palette: SettingsThemePalette
+    ) {
+        val radialId = picker.resources.getIdentifier("radial_picker", "id", "android")
+        val radialView = (if (radialId != 0) picker.findViewById<View>(radialId) else null) ?: return
+        val onAccentColor = getOnAccentColor(selectorColor)
+        val normalTextColor = if (palette.isDark) 0xFFE0E2E6.toInt() else 0xFF212529.toInt()
+        val secondaryTextColor = if (palette.isDark) 0xFF9EADB5.toInt() else 0xFF5F6368.toInt()
+
+        val activatedStates = arrayOf(
+            intArrayOf(android.R.attr.state_enabled, android.R.attr.state_activated),
+            intArrayOf(android.R.attr.state_activated),
+            intArrayOf()
+        )
+        val outerCsl = ColorStateList(activatedStates, intArrayOf(onAccentColor, onAccentColor, normalTextColor))
+        val innerCsl = ColorStateList(activatedStates, intArrayOf(onAccentColor, onAccentColor, secondaryTextColor))
+
+        try {
+            for (field in radialView.javaClass.declaredFields) {
+                if (field.name == "mPaintBackground" && android.graphics.Paint::class.java.isAssignableFrom(field.type)) {
+                    field.isAccessible = true
+                    (field.get(radialView) as? android.graphics.Paint)?.color = backgroundColor
+                } else if (field.name == "mPaint" && field.type.isArray &&
+                    field.type.componentType?.let { android.graphics.Paint::class.java.isAssignableFrom(it) } == true
+                ) {
+                    field.isAccessible = true
+                    val array = field.get(radialView) as? Array<*>
+                    (array?.getOrNull(0) as? android.graphics.Paint)?.color = backgroundColor
+                } else if (field.name == "mTextColor" && field.type.isArray &&
+                    field.type.componentType?.let { ColorStateList::class.java.isAssignableFrom(it) } == true
+                ) {
+                    field.isAccessible = true
+                    @Suppress("UNCHECKED_CAST")
+                    val array = field.get(radialView) as? Array<ColorStateList>
+                    if (array != null && array.size >= 3) {
+                        array[0] = outerCsl
+                        array[1] = outerCsl
+                        array[2] = innerCsl
+                    }
+                } else if (field.name == "mSelectorDotColor" && field.type == Int::class.javaPrimitiveType) {
+                    field.isAccessible = true
+                    field.setInt(radialView, onAccentColor)
+                }
+            }
+            radialView.invalidate()
+        } catch (_: Throwable) {
+            // Platform restricted reflection safely ignored; theme attribute numbersBackgroundColor handles it
+        }
     }
 
     internal fun isGreyColor(color: Int): Boolean {
@@ -846,11 +920,44 @@ object CustomDialogs {
         return bestIndex
     }
 
-    internal fun resolveTimePickerOverlay(color: Int?, isDark: Boolean): Int {
-        if (color == null) return R.style.UHabitPlatformTimePickerOverlay
+    internal fun resolveTimePickerOverlay(
+        color: Int?,
+        isDark: Boolean,
+        isPureBlack: Boolean = false
+    ): Int {
+        if (color == null) {
+            return when {
+                isPureBlack -> R.style.UHabitPlatformTimePickerOverlay_Amoled
+                isDark -> R.style.UHabitPlatformTimePickerOverlay_Dark
+                else -> R.style.UHabitPlatformTimePickerOverlay
+            }
+        }
         val preset = findClosestPresetIndex(color, isDark)
-        return if (isDark) {
-            when (preset) {
+        return when {
+            isPureBlack -> when (preset) {
+                0 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset0
+                1 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset1
+                2 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset2
+                3 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset3
+                4 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset4
+                5 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset5
+                6 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset6
+                7 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset7
+                8 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset8
+                9 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset9
+                10 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset10
+                11 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset11
+                12 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset12
+                13 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset13
+                14 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset14
+                15 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset15
+                16 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset16
+                17 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset17
+                18 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset18
+                19 -> R.style.UHabitPlatformTimePickerOverlay_Amoled_Preset19
+                else -> R.style.UHabitPlatformTimePickerOverlay_Amoled
+            }
+            isDark -> when (preset) {
                 0 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset0
                 1 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset1
                 2 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset2
@@ -871,10 +978,9 @@ object CustomDialogs {
                 17 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset17
                 18 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset18
                 19 -> R.style.UHabitPlatformTimePickerOverlay_Dark_Preset19
-                else -> R.style.UHabitPlatformTimePickerOverlay
+                else -> R.style.UHabitPlatformTimePickerOverlay_Dark
             }
-        } else {
-            when (preset) {
+            else -> when (preset) {
                 0 -> R.style.UHabitPlatformTimePickerOverlay_Preset0
                 1 -> R.style.UHabitPlatformTimePickerOverlay_Preset1
                 2 -> R.style.UHabitPlatformTimePickerOverlay_Preset2

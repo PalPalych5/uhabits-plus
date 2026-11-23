@@ -1401,4 +1401,8 @@
     <string name="streak_top_count">Top %1$d</string>
     <string name="streak_count_all">All</string>
     <string name="habit_picker_no_area">No area</string>
+    <string name="time_hours">Hours</string>
+    <string name="time_minutes">Minutes</string>
+    <string name="switch_to_clock_dial">Switch to clock dial</string>
+    <string name="switch_to_keyboard">Switch to keyboard input</string>
 </resources>
