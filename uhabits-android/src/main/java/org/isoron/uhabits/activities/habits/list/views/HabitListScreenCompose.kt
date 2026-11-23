@@ -616,7 +616,6 @@ private fun HabitRowsLazyList(
                 if (row.groupHeading != null) {
                     HabitSectionHeader(
                         title = row.groupHeading,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
                         colors = colors
                     )
                 } else if (row.showTopGap) {

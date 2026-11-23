@@ -109,8 +109,8 @@ fun UHabitOverlineGroupHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 14.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.Bottom,
+            .padding(start = 16.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
