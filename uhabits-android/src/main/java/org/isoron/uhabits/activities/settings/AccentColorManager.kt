@@ -44,13 +44,14 @@ object AccentColorManager {
         } else if (value.startsWith("custom:")) {
             val hex = value.removePrefix("custom:")
             val parsed = ColorPickerUtils.parseHex(hex) ?: Color.BLUE
-            return PaletteColor(parsed)
+            val preset = PaletteColor.findPresetIndex(parsed)
+            return if (preset != null) PaletteColor(preset) else PaletteColor(parsed)
         }
         return PaletteColor(11)
     }
 
     fun fromPaletteColor(paletteColor: PaletteColor): String {
-        return when (paletteColor.paletteIndex) {
+        return when (paletteColor.canonicalIndex) {
             0 -> "preset:red"
             2 -> "preset:orange"
             7 -> "preset:green"

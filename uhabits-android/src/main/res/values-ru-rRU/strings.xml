@@ -1029,8 +1029,8 @@
     <string name="habit_form_section_reminders_notes">Напоминание и заметки</string>
     <string name="discard_changes">Отменить изменения?</string>
     <string name="discard_changes_message">Все несохранённые данные будут потеряны.</string>
-    <string name="discard">Отменить</string>
-    <string name="keep_editing">Продолжить</string>
+    <string name="discard">Не сохранять</string>
+    <string name="keep_editing">Продолжить редактирование</string>
 
     <!-- Habit Form & Timer Compose -->
     <string name="habit_type_yes_no_title">Да / Нет</string>

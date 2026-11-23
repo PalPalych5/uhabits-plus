@@ -3,11 +3,13 @@ package org.isoron.uhabits.activities.habits.list
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -24,8 +26,13 @@ internal fun HabitSelectionToolbar(menu: ListHabitsSelectionMenu, colors: UHabit
         Modifier.fillMaxWidth().background(colors.backgroundColor).statusBarsPadding().heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = menu::cancelSelection) {
-            Icon(painterResource(R.drawable.ic_settings_back), stringResource(android.R.string.cancel), tint = colors.foregroundColor)
+        IconButton(onClick = menu::cancelSelection, modifier = Modifier.clip(CircleShape)) {
+            Icon(
+                painter = painterResource(R.drawable.ic_settings_back),
+                contentDescription = stringResource(android.R.string.cancel),
+                tint = colors.foregroundColor,
+                modifier = Modifier.size(20.dp)
+            )
         }
         Text(
             text = count.toString(),
@@ -34,21 +41,27 @@ internal fun HabitSelectionToolbar(menu: ListHabitsSelectionMenu, colors: UHabit
             style = MaterialTheme.typography.titleLarge
         )
         if (menu.canEdit()) {
-            IconButton(onClick = { menu.onActionItemClicked(R.id.action_edit_habit) }) {
+            IconButton(
+                onClick = { menu.onActionItemClicked(R.id.action_edit_habit) },
+                modifier = Modifier.clip(CircleShape)
+            ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_toolbar_edit),
                     contentDescription = stringResource(R.string.edit),
                     tint = colors.foregroundColor,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
-        IconButton(onClick = { menu.onActionItemClicked(R.id.action_color) }) {
+        IconButton(
+            onClick = { menu.onActionItemClicked(R.id.action_color) },
+            modifier = Modifier.clip(CircleShape)
+        ) {
             Icon(
                 painter = painterResource(R.drawable.ic_toolbar_palette),
                 contentDescription = stringResource(R.string.color_picker_default_title),
                 tint = colors.foregroundColor,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
         val overflowActions = buildList {
@@ -59,8 +72,13 @@ internal fun HabitSelectionToolbar(menu: ListHabitsSelectionMenu, colors: UHabit
         }
         if (overflowActions.isNotEmpty()) {
             Box {
-                IconButton(onClick = { expanded = true }) {
-                    Icon(painterResource(R.drawable.ic_toolbar_more_vertical), stringResource(R.string.containers_more), tint = colors.foregroundColor)
+                IconButton(onClick = { expanded = true }, modifier = Modifier.clip(CircleShape)) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_toolbar_more_vertical),
+                        contentDescription = stringResource(R.string.containers_more),
+                        tint = colors.foregroundColor,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 DropdownMenu(
                     expanded = expanded,

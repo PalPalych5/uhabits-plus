@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -32,8 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.semantics.Role
@@ -270,15 +271,22 @@ internal fun SettingsListContent(
     val cardHorizontalMargin = dimensionResource(R.dimen.settings_card_horizontal_margin)
     val cardVerticalHalfGap = dimensionResource(R.dimen.settings_card_vertical_gap_half)
     val maxWidth = dimensionResource(R.dimen.settings_content_max_width)
+    val windowHeight = LocalWindowInfo.current.containerSize.height.coerceAtLeast(1)
 
     UHabitComposeTheme(colors) {
-        BoxWithConstraints(
+        Box(
             modifier = modifier
+                // An unbounded native measure pass must keep the list and its active gestures alive.
+                .layout { measurable, constraints ->
+                    val boundedConstraints = if (constraints.hasBoundedHeight) constraints
+                    else constraints.copy(maxHeight = windowHeight.coerceAtLeast(constraints.minHeight))
+                    val placeable = measurable.measure(boundedConstraints)
+                    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+                }
                 .fillMaxSize()
                 .background(Color(colors.background)),
             contentAlignment = Alignment.TopCenter,
         ) {
-            if (!constraints.hasBoundedHeight) return@BoxWithConstraints
             LazyColumn(
                 state = listState,
                 modifier = Modifier

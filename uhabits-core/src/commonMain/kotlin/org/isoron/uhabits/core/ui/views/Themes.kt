@@ -41,7 +41,8 @@ abstract class Theme {
     }
 
     open fun color(paletteIndex: Int): Color {
-        return when (paletteIndex) {
+        val preset = PaletteColor.findPresetIndex(paletteIndex)
+        return when (preset) {
             0 -> Color(0xD32F2F)
             1 -> Color(0xE64A19)
             2 -> Color(0xF57C00)
@@ -88,7 +89,8 @@ open class DarkTheme : Theme() {
     override val toolbarColor = Color(0x1A1D23)
 
     override fun color(paletteIndex: Int): Color {
-        return when (paletteIndex) {
+        val preset = PaletteColor.findPresetIndex(paletteIndex)
+        return when (preset) {
             0 -> Color(0xEF9A9A)
             1 -> Color(0xFFAB91)
             2 -> Color(0xFFCC80)
@@ -127,7 +129,8 @@ class WidgetTheme : LightTheme() {
     override val lowContrastTextColor = Color.WHITE.withAlpha(0.10)
 
     override fun color(paletteIndex: Int): Color {
-        return when (paletteIndex) {
+        val preset = PaletteColor.findPresetIndex(paletteIndex)
+        return when (preset) {
             0 -> Color(0xD32F2F)
             1 -> Color(0xE64A19)
             2 -> Color(0xF57C00)

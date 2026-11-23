@@ -51,6 +51,7 @@ data class CreateHabitCommand(
                     organizationFacade.setHabitVisualIdentity(habitUuid, initialVisualIdentity)
                 }
             }
+            habitList.resort()
         } else {
             (habitList as? SQLiteHabitList)?.syncManager?.enqueueHabitCreate(habit)
         }

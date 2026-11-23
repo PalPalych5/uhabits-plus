@@ -131,7 +131,8 @@ private fun CustomDialogActions(
     val colors = LocalUHabitComposeColors.current
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         if (!neutralText.isNullOrBlank() && onNeutral != null) {
             CustomDialogAction(neutralText, colors.secondaryColor, "button_neutral", onNeutral)

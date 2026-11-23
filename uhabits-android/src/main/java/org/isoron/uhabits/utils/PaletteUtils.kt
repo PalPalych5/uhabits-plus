@@ -28,36 +28,38 @@ object PaletteUtils {
     fun getAndroidTestColor(index: Int) = PaletteColor(index).toFixedAndroidColor()
 }
 
+private val FIXED_ANDROID_COLORS = intArrayOf(
+    0xFFD32F2F.toInt(), //  0 red
+    0xFFE64A19.toInt(), //  1 deep orange
+    0xFFF57C00.toInt(), //  2 orange
+    0xFFFF8F00.toInt(), //  3 amber
+    0xFFF9A825.toInt(), //  4 yellow
+    0xFFAFB42B.toInt(), //  5 lime
+    0xFF7CB342.toInt(), //  6 light green
+    0xFF388E3C.toInt(), //  7 green
+    0xFF00897B.toInt(), //  8 teal
+    0xFF00ACC1.toInt(), //  9 cyan
+    0xFF039BE5.toInt(), // 10 light blue
+    0xFF1976D2.toInt(), // 11 blue
+    0xFF303F9F.toInt(), // 12 indigo
+    0xFF5E35B1.toInt(), // 13 deep purple
+    0xFF8E24AA.toInt(), // 14 purple
+    0xFFD81B60.toInt(), // 15 pink
+    0xFF5D4037.toInt(), // 16 brown
+    0xFF303030.toInt(), // 17 dark grey
+    0xFF757575.toInt(), // 18 grey
+    0xFFAAAAAA.toInt()  // 19 light grey
+)
+
 fun PaletteColor.toFixedAndroidColor(): Int {
-    if (paletteIndex in 0..19) {
-        return intArrayOf(
-            Color.parseColor("#D32F2F"), //  0 red
-            Color.parseColor("#E64A19"), //  1 deep orange
-            Color.parseColor("#F57C00"), //  2 orange
-            Color.parseColor("#FF8F00"), //  3 amber
-            Color.parseColor("#F9A825"), //  4 yellow
-            Color.parseColor("#AFB42B"), //  5 lime
-            Color.parseColor("#7CB342"), //  6 light green
-            Color.parseColor("#388E3C"), //  7 green
-            Color.parseColor("#00897B"), //  8 teal
-            Color.parseColor("#00ACC1"), //  9 cyan
-            Color.parseColor("#039BE5"), // 10 light blue
-            Color.parseColor("#1976D2"), // 11 blue
-            Color.parseColor("#303F9F"), // 12 indigo
-            Color.parseColor("#5E35B1"), // 13 deep purple
-            Color.parseColor("#8E24AA"), // 14 purple
-            Color.parseColor("#D81B60"), // 15 pink
-            Color.parseColor("#5D4037"), // 16 brown
-            Color.parseColor("#303030"), // 17 dark grey
-            Color.parseColor("#757575"), // 18 grey
-            Color.parseColor("#aaaaaa") // 19 light grey
-        )[paletteIndex]
+    val preset = PaletteColor.findPresetIndex(paletteIndex)
+    if (preset != null) {
+        return FIXED_ANDROID_COLORS[preset]
     }
-    return paletteIndex
+    return if ((paletteIndex and -0x1000000) != 0) paletteIndex else (paletteIndex or -0x1000000)
 }
 
-fun Int.toPaletteColor(context: Context): PaletteColor {
-    val palette = runCatching { StyledResources(context).getPalette() }.getOrNull()
-    val index = palette?.indexOf(this) ?: -1
-    return if (index >= 0) PaletteColor(index) else PaletteColor(this)
+fun Int.toPaletteColor(context: Context? = null): PaletteColor {
+    val preset = PaletteColor.findPresetIndex(this)
+    return if (preset != null) PaletteColor(preset) else PaletteColor(this)
 }

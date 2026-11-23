@@ -1157,11 +1157,14 @@ private fun HabitCheckmarkButtonCell(
     val yesAutoStrokePx = with(density) { 1.7.dp.toPx() }
     val notesRadiusPx = with(density) { 2.7.dp.toPx() }
 
+    val cellInteractionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .size(width = buttonWidthDp, height = buttonHeightDp)
             .onGloballyPositioned { coordHolder.coords = it }
             .combinedClickable(
+                interactionSource = cellInteractionSource,
+                indication = null,
                 onClick = {
                     if (isShortToggleEnabled) triggerToggle() else onEdit(resolveCenter())
                 },
@@ -1280,11 +1283,14 @@ private fun HabitNumberButtonCell(
     val unitSizePx = with(density) { 12f * cappedScale * this.density }
     val notesRadiusPx = with(density) { 2.7.dp.toPx() }
 
+    val cellInteractionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .size(width = buttonWidthDp, height = buttonHeightDp)
             .onGloballyPositioned { coordHolder.coords = it }
             .combinedClickable(
+                interactionSource = cellInteractionSource,
+                indication = null,
                 onClick = { onOpenEditor(resolveCenter()) },
                 onLongClick = { onOpenEditor(resolveCenter()) }
             )

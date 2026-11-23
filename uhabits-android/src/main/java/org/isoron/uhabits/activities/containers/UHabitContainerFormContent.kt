@@ -85,7 +85,7 @@ fun UHabitContainerFormContent(
     var name by rememberSaveable { mutableStateOf(initialName) }
     var nameError by rememberSaveable { mutableStateOf(false) }
 
-    var selectedColorIndex by rememberSaveable { mutableStateOf(initialColor?.paletteIndex ?: 10) }
+    var selectedColorIndex by rememberSaveable { mutableStateOf(initialColor?.canonicalIndex ?: 10) }
     val selectedColor = remember(selectedColorIndex) { PaletteColor(selectedColorIndex) }
 
     var selectedIconStorage by rememberSaveable { mutableStateOf(IconRef.toStorageString(initialIcon)) }
@@ -475,7 +475,7 @@ private fun FormView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Custom Color Button
-                val isCustom = selectedColor.paletteIndex !in 0..19
+                val isCustom = selectedColor.canonicalIndex !in 0..19
                 Box(
                     modifier = Modifier
                         .size(44.dp)
@@ -515,7 +515,7 @@ private fun FormView(
                     } catch (_: Throwable) {
                         colors.accent
                     }
-                    val isSelected = selectedColor.paletteIndex == i
+                    val isSelected = selectedColor.canonicalIndex == i
 
                     Box(
                         modifier = Modifier

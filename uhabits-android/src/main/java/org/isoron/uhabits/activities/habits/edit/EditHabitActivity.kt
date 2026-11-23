@@ -342,7 +342,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             hasIndividualColor = state.getBoolean("hasIndividualColor", habitId >= 0)
             createArchived = state.getBoolean("createArchived", false)
         } else if (habitId < 0) {
-            color = defaultColorForCurrentBlock()
+            hasIndividualColor = false
         }
 
         if (habitId < 0) {
@@ -355,6 +355,9 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
                 facade, containerId, containerSelectionDataset, component.session.datasetId,
             )?.value
             containerSelectionDataset = component.session.datasetId
+            if (state == null) {
+                color = defaultColorForCurrentBlock()
+            }
         }
 
         updateAndroidColor()
@@ -422,11 +425,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
             picker.onColorPicked = { paletteColor ->
                 this.color = paletteColor
                 formState.color = paletteColor
-                hasIndividualColor = HabitColorDefaults.isIndividual(
-                    paletteColor,
-                    blockId,
-                    currentBlocks()
-                )
+                hasIndividualColor = true
                 updateAndroidColor()
             }
         }
@@ -558,11 +557,7 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         picker.onColorPicked = { paletteColor ->
             this.color = paletteColor
             formState.color = paletteColor
-            hasIndividualColor = HabitColorDefaults.isIndividual(
-                paletteColor,
-                blockId,
-                currentBlocks()
-            )
+            hasIndividualColor = true
             updateAndroidColor()
         }
         picker.show(supportFragmentManager, "colorPicker")
@@ -601,7 +596,15 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
                 options = items,
                 selectedIndex = currentIdx
             ) { which ->
-                containerId = if (which == 0) null else containers[which - 1].key
+                val newContainerId = if (which == 0) null else containers[which - 1].key
+                color = HabitColorDefaults.afterContainerChange(
+                    currentColor = color,
+                    newContainerId = newContainerId,
+                    hasIndividualColor = hasIndividualColor,
+                    containers = containers
+                )
+                containerId = newContainerId
+                formState.color = color
                 formState.containerId = containerId
                 updateSectionDisplayName()
                 updateAndroidColor()
@@ -989,9 +992,11 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
                     if (isFinishing || isDestroyed) return
                     formState.isSaving = false
                     binding.buttonSave.isEnabled = true
-                    AlertDialog.Builder(this@EditHabitActivity)
-                        .setMessage(R.string.focus_credit_save_failed)
-                        .setPositiveButton(android.R.string.ok, null).show()
+                    CustomDialogs.showInfoDialog(
+                        context = this@EditHabitActivity,
+                        title = getString(R.string.task_detail_save_error),
+                        message = getString(R.string.focus_credit_save_failed)
+                    )
                 }
             }
         })
@@ -1006,20 +1011,24 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
         if (::formState.isInitialized && !formState.isUnitTooltipDismissed) {
             formState.dismissUnitTooltip()
         }
-        if (habitId >= 0 && formState.hasChangesFrom(origName, origQuestion, origNotes, origUnit, origTarget, origColor, origFreqNum, origFreqDen, origMissingDataPolicy)) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.discard_changes)
-                .setMessage(R.string.discard_changes_message)
-                .setPositiveButton(R.string.discard) { _, _ -> finish() }
-                .setNegativeButton(R.string.keep_editing, null)
-                .show()
-        } else if (habitId < 0 && (formState.name.isNotBlank() || formState.question.isNotBlank() || formState.notes.isNotBlank())) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.discard_changes)
-                .setMessage(R.string.discard_changes_message)
-                .setPositiveButton(R.string.discard) { _, _ -> finish() }
-                .setNegativeButton(R.string.keep_editing, null)
-                .show()
+        val hasUnsavedChanges = if (habitId >= 0) {
+            formState.hasChangesFrom(
+                origName, origQuestion, origNotes, origUnit,
+                origTarget, origColor, origFreqNum, origFreqDen, origMissingDataPolicy
+            )
+        } else {
+            formState.name.isNotBlank() || formState.question.isNotBlank() || formState.notes.isNotBlank()
+        }
+        if (hasUnsavedChanges) {
+            CustomDialogs.showConfirmDialog(
+                context = this,
+                title = getString(R.string.discard_changes),
+                message = getString(R.string.discard_changes_message),
+                isDestructive = true,
+                positiveText = getString(R.string.discard),
+                negativeText = getString(R.string.keep_editing),
+                onConfirm = { finish() }
+            )
         } else {
             finish()
         }
@@ -1078,8 +1087,15 @@ class EditHabitActivity : AppCompatActivity(), HabitFormActions {
     private fun currentBlocks() =
         (application as HabitsApplication).component.habitList.getBlocks()
 
-    private fun defaultColorForCurrentBlock(): PaletteColor =
-        HabitColorDefaults.forBlock(blockId, currentBlocks())
+    private fun defaultColorForCurrentBlock(): PaletteColor {
+        val component = (application as HabitsApplication).component
+        val facade = component.organizationFacade
+        return if (facade.mode == OrganizationAuthorityMode.CONTAINER_LOCAL) {
+            HabitColorDefaults.forContainer(containerId, facade.availableContainers())
+        } else {
+            HabitColorDefaults.forBlock(blockId, currentBlocks())
+        }
+    }
 
     companion object {
         internal const val EXTRA_INITIAL_CONTAINER_ID = "initialContainerId"

@@ -44,6 +44,18 @@ data class EditHabitCommand(
             habit.blockId = originalBlockId
         }
         val habitUuid = habit.uuid ?: modified.uuid
+        if (organizationFacade?.mode == OrganizationAuthorityMode.CONTAINER_LOCAL) {
+            if (changeContainer && habitUuid != null) {
+                organizationFacade.placeHabit(habitUuid, targetContainerId)
+            }
+            if (habitUuid != null && visualIdentity != null) {
+                if (visualIdentity is IconRef.None) {
+                    organizationFacade.removeHabitVisualIdentity(habitUuid)
+                } else {
+                    organizationFacade.setHabitVisualIdentity(habitUuid, visualIdentity)
+                }
+            }
+        }
         if (habitUuid != null && !changeContainer) {
             org.isoron.uhabits.core.models.projection.EffectiveReadRevision.withMutationScope(setOf(org.isoron.uhabits.core.containers.HabitRef(habitUuid))) {
                 habitList.update(habit)
@@ -54,21 +66,7 @@ data class EditHabitCommand(
         habit.recompute()
         habit.observable.notifyListeners()
         habitList.resort()
-        if (organizationFacade?.mode == OrganizationAuthorityMode.CONTAINER_LOCAL) {
-            val habitUuid = habit.uuid ?: modified.uuid
-            if (changeContainer) {
-                if (habitUuid != null) {
-                    organizationFacade.placeHabit(habitUuid, targetContainerId)
-                }
-            }
-            if (habitUuid != null && visualIdentity != null) {
-                if (visualIdentity is IconRef.None) {
-                    organizationFacade.removeHabitVisualIdentity(habitUuid)
-                } else {
-                    organizationFacade.setHabitVisualIdentity(habitUuid, visualIdentity)
-                }
-            }
-        } else {
+        if (organizationFacade?.mode != OrganizationAuthorityMode.CONTAINER_LOCAL) {
             (habitList as? SQLiteHabitList)?.syncManager?.enqueueHabitUpdate(habit)
         }
     }
