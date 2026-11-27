@@ -68,13 +68,10 @@ class TargetWidget(
                     HabitGoalStatus.SKIPPED -> context.getString(R.string.widget_effective_skipped)
                     else -> context.getString(R.string.widget_effective_unknown)
                 }
-                val manualStr = (progress.value.manualValue / 1000.0).toShortString()
-                val focusStr = (progress.value.contributionValue / 1000.0).toShortString()
-                val breakdown = context.getString(R.string.widget_effective_breakdown, manualStr, focusStr)
                 val targetStr = progress.goal.targetValue.toShortString()
-                val totalStr = (progress.value.totalValue?.let { it / 1000.0 } ?: 0.0).toShortString()
-                val unit = habit.unit.ifEmpty { "" }
-                val label = "$statusText\n$totalStr / $targetStr $unit\n$breakdown"
+                val totalStr = progress.value.totalValue?.let { (it / 1000.0).toShortString() } ?: "—"
+                val unit = progress.goal.unit
+                val label = "$statusText\n$totalStr / $targetStr $unit"
                 widgetView.setStatus(label)
             }
         } else {

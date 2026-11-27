@@ -1424,6 +1424,6 @@
     <string name="habit_calendar_done">Completed</string>
     <string name="habit_calendar_not_done">Not completed</string>
     <string name="habit_calendar_excused">Not scheduled</string>
-    <string name="habit_calendar_quantity_lower_bound">≥ %1$s</string>
     <string name="habit_calendar_minutes">%1$s min</string>
+    <string name="unified_statistics_cycle_registered_entries">Daily entries</string>
 </resources>

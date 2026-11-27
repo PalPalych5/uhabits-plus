@@ -342,7 +342,9 @@ object StatisticsRedesignModels {
             val targetNative = resolveTargetNative(cycle)
             val actualNative = q.lowerBound.coerceAtLeast(0L)
             val unit = q.unit.trim()
-            val actualStr = formatMilliValue(actualNative, unit)
+            val hasRecordedValue = actualNative != 0L ||
+                cycle.days.any { it.totalValue != null && it.includedInStatistics && !it.isSkipped }
+            val actualStr = if (hasRecordedValue) formatMilliValue(actualNative, unit) else "—"
             val targetStr = if (targetNative != null) formatMilliValue(targetNative, unit) else "?"
             val ratio = if (targetNative != null && targetNative > 0L) {
                 (actualNative.toDouble() / targetNative.toDouble()).toFloat()

@@ -897,14 +897,11 @@ fun HabitHistoryCalendar(
                     is HistoryDayDetails.Quantity -> {
                         val unit = details.goal.unit
                         val amount = HabitQuantityFormatter.format(
-                            details.scaledValue / 1000.0, unit, details.lowerBound, locale
+                            details.scaledValue / 1000.0, unit, locale = locale
                         )
-                        val actual = if (unit.isMinuteUnit()) {
+                        if (unit.isMinuteUnit()) {
                             context.getString(R.string.habit_calendar_minutes, amount.number)
                         } else amount.toString()
-                        if (details.lowerBound) {
-                            context.getString(R.string.habit_calendar_quantity_lower_bound, actual)
-                        } else actual
                     }
                 }
                 val formatter = if (date.year == state.today.year) shortDate else historicalDate
@@ -1177,16 +1174,10 @@ fun HabitFrequencySection(
 /** Notice banner displayed when automatic effective read has integrity or coverage issues. */
 @Composable
 fun HabitEffectiveReadNotice(
-    state: ShowHabitState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalUHabitComposeColors.current
-    val noticeText = when {
-        state.quantityUnavailable -> stringResource(R.string.effective_read_summary_unavailable)
-        state.hasIncompleteCoverage -> stringResource(R.string.effective_read_summary_incomplete)
-        else -> stringResource(R.string.effective_read_summary)
-    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1196,7 +1187,7 @@ fun HabitEffectiveReadNotice(
         contentAlignment = Alignment.CenterStart
     ) {
         BasicText(
-            text = noticeText,
+            text = stringResource(R.string.effective_read_summary_unavailable),
             style = TextStyle(
                 color = Color(colors.foreground).copy(alpha = 0.7f),
                 fontSize = 12.sp,
@@ -1336,7 +1327,6 @@ fun HabitDetailsScreen(
         // 5. Effective Read Notice (When automatic quantity read has integrity/coverage issues)
         if (state.quantityUnavailable) {
             HabitEffectiveReadNotice(
-                state = state,
                 onClick = { onEffectiveNoticeClick?.invoke() }
             )
         }

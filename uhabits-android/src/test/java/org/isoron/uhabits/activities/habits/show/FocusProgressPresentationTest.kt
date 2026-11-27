@@ -11,6 +11,7 @@ import org.isoron.uhabits.core.contribution.memory.MemoryContributionRepository
 import org.isoron.uhabits.core.models.*
 import org.isoron.uhabits.core.models.memory.MemoryModelFactory
 import org.isoron.uhabits.core.models.projection.*
+import org.isoron.uhabits.utils.HabitQuantityFormatter
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -51,7 +52,29 @@ class FocusProgressPresentationTest {
         assertEquals(0L, state().total)
         assertFalse(state().lowerBound)
     }
-    @Test fun automaticOnlyDisplaysLowerBoundWithoutInventingManualCoverage() {
+    @Test fun equalRecordedTotalsFormatTheSameWithDifferentCoverageAndSources() {
+        val locale = java.util.Locale.forLanguageTag("ru")
+        val total = 145_169L
+        val manualDay = date
+        val creditedDay = date.plus(1)
+        val combinedDay = date.plus(2)
+        manual(total.toInt(), manualDay)
+        focus(100_000, creditedDay, "credit-a")
+        focus(45_169, creditedDay, "credit-b")
+        manual(70_000, combinedDay)
+        focus(75_169, combinedDay, "credit-c")
+        val days = listOf(manualDay, creditedDay, combinedDay).map { service.valueForDay(habit, it) }
+        assertEquals(listOf(true, false, true), days.map { it.hasCompleteCoverage })
+        assertEquals(listOf(0L, total, 75_169L), days.map { it.contributionValue })
+        assertEquals(List(3) { total }, days.map { it.totalValue })
+        val labels = days.map {
+            HabitQuantityFormatter.format(requireNotNull(it.totalValue) / 1000.0, "мин", locale).toString()
+        }
+        assertEquals(List(3) { "145,2 мин" }, labels)
+        assertEquals(Entry.UNKNOWN, habit.originalEntries.get(creditedDay).value)
+    }
+
+    @Test fun automaticOnlyKeepsIncompleteCoverageWithoutInventingManualEntry() {
         focus()
         val state = state()
         assertEquals(42000L, state.total)

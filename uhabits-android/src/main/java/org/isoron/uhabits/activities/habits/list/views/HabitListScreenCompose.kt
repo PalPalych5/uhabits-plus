@@ -1241,7 +1241,6 @@ private fun HabitNumberButtonCell(
     val a11yDesc = when {
         cell.isSkipped -> stringResource(R.string.focus_credit_day_excluded)
         cell.isUnknown -> stringResource(R.string.focus_credit_unknown)
-        cell.isLowerBound -> "≥ ${cell.primaryText} ${cell.unitsText}".trim()
         else -> "${cell.primaryText} ${cell.unitsText}".trim()
     }
 

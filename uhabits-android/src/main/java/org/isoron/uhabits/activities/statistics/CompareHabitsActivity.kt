@@ -291,7 +291,7 @@ class CompareHabitsActivity : AppCompatActivity() {
             val metricState = CompareHabitsPresenter.buildOverviewMetrics(habit, startDate, today, currentPeriod, snapshot)
             val delta = metricState.periodDelta?.let { (it * 100).roundToInt() }
             val currStreak = metricState.streakLength ?: 0
-            val goalText = if (habit.isNumerical && snapshot?.hasContributions == true) {
+            val goalText = if (habit.isNumerical && snapshot != null) {
                 val goal = try {
                     snapshot.goalAchievementOn(today).progress
                 } catch (_: HabitProjectionIntegrityException) {
@@ -300,9 +300,8 @@ class CompareHabitsActivity : AppCompatActivity() {
                 if (goal == null) {
                     getString(R.string.effective_read_unavailable)
                 } else {
-                    val prefix = if (goal.value.hasCompleteCoverage) "" else "≥"
                     val actual = goal.value.totalValue?.let { formatQuantity(it / 1000.0) } ?: "—"
-                    "$prefix$actual / ${formatQuantity(goal.goal.targetValue)} ${goal.goal.unit}"
+                    "$actual / ${formatQuantity(goal.goal.targetValue)} ${goal.goal.unit}"
                 }
             } else {
                 null

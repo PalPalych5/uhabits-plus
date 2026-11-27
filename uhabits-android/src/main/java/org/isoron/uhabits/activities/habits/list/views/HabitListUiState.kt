@@ -59,7 +59,6 @@ data class HabitNumberCellUi(
     val glyph: HabitCheckmarkGlyph?,
     val tone: HabitCellTone,
     val hasNotes: Boolean,
-    val isLowerBound: Boolean,
     val isSkipped: Boolean,
     val isUnknown: Boolean,
     val notes: String
@@ -347,18 +346,15 @@ fun resolveNumberCell(
             glyph = HabitCheckmarkGlyph.SKIPPED,
             tone = tone,
             hasNotes = notes.isNotBlank(),
-            isLowerBound = false,
             isSkipped = true,
             isUnknown = false,
             notes = notes
         )
 
         effectiveDay != null && effectiveDay.totalValue != null -> {
-            val isLowerBound = !effectiveDay.hasCompleteCoverage
             val formatted = HabitQuantityFormatter.format(
                 effectiveDay.totalValue!! / 1000.0,
                 units,
-                isLowerBound,
                 compact = true
             )
             HabitNumberCellUi(
@@ -367,7 +363,6 @@ fun resolveNumberCell(
                 glyph = null,
                 tone = tone,
                 hasNotes = notes.isNotBlank(),
-                isLowerBound = isLowerBound,
                 isSkipped = false,
                 isUnknown = false,
                 notes = notes
@@ -382,7 +377,6 @@ fun resolveNumberCell(
                 glyph = null,
                 tone = tone,
                 hasNotes = notes.isNotBlank(),
-                isLowerBound = false,
                 isSkipped = false,
                 isUnknown = false,
                 notes = notes
@@ -397,7 +391,6 @@ fun resolveNumberCell(
                     glyph = HabitCheckmarkGlyph.QUESTION,
                     tone = tone,
                     hasNotes = notes.isNotBlank(),
-                    isLowerBound = false,
                     isSkipped = false,
                     isUnknown = true,
                     notes = notes
@@ -409,7 +402,6 @@ fun resolveNumberCell(
                     glyph = null,
                     tone = tone,
                     hasNotes = notes.isNotBlank(),
-                    isLowerBound = false,
                     isSkipped = false,
                     isUnknown = true,
                     notes = notes
@@ -423,7 +415,6 @@ fun resolveNumberCell(
             glyph = null,
             tone = tone,
             hasNotes = notes.isNotBlank(),
-            isLowerBound = false,
             isSkipped = false,
             isUnknown = false,
             notes = notes

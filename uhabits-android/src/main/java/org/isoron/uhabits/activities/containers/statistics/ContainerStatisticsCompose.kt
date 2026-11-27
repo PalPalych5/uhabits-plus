@@ -104,7 +104,6 @@ internal data class ContainerHabitRowUiModel(
     val colorArgb: Int,
     val goalStatus: HabitGoalStatus,
     val progressText: String,
-    val focusContributionText: String?,
 )
 
 internal data class ContainerStatisticsUiState(
@@ -1186,15 +1185,6 @@ private fun ContainerHabitActivityRow(
                     fontSize = 12.sp,
                 ),
             )
-            row.focusContributionText?.let { contrib ->
-                BasicText(
-                    text = contrib,
-                    style = TextStyle(
-                        color = colors.accentColor,
-                        fontSize = 11.sp,
-                    ),
-                )
-            }
         }
     }
 }

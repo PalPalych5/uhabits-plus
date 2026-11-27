@@ -207,8 +207,7 @@ class NumberButtonView(
                 }
 
                 day != null && day.totalValue != null -> {
-                    val isLowerBound = !day.hasCompleteCoverage
-                    val amount = HabitQuantityFormatter.format(day.totalValue!! / 1000.0, units, isLowerBound, compact = true)
+                    val amount = HabitQuantityFormatter.format(day.totalValue!! / 1000.0, units, compact = true)
                     displayUnits = amount.unit
                     label = amount.number
                     typeface = BOLD_TYPEFACE
@@ -252,10 +251,6 @@ class NumberButtonView(
             contentDescription = when {
                 isSkipped -> resources.getString(R.string.focus_credit_day_excluded)
                 isUnknown -> resources.getString(R.string.focus_credit_unknown)
-                day != null && !day.hasCompleteCoverage -> {
-                    val amount = HabitQuantityFormatter.format(day.totalValue!! / 1000.0, units, true, compact = true)
-                    "≥ ${amount.number} $displayUnits".trim()
-                }
                 else -> "$label $displayUnits".trim()
             }
 

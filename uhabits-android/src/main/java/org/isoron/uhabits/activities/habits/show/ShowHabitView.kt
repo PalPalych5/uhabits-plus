@@ -184,14 +184,9 @@ class ShowHabitView(context: Context) : FrameLayout(context) {
                             onBarBoolPeriodSelected = { pos -> presenter?.barCardPresenter?.onBoolSpinnerPosition(pos) },
                             onEditHistory = { presenter?.historyCardPresenter?.onClickEditButton() },
                             onEffectiveNoticeClick = {
-                                val provenance = when {
-                                    state.quantityUnavailable -> R.string.effective_read_quantity_unavailable
-                                    state.hasIncompleteCoverage -> R.string.effective_read_incomplete
-                                    else -> R.string.effective_read_provenance
-                                }
                                 AlertDialog.Builder(context)
                                     .setTitle(R.string.focus_credit_breakdown)
-                                    .setMessage(provenance)
+                                    .setMessage(R.string.effective_read_quantity_unavailable)
                                     .setPositiveButton(android.R.string.ok, null)
                                     .show()
                             }

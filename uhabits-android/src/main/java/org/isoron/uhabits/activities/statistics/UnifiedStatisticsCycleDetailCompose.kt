@@ -51,12 +51,6 @@ internal data class CycleDetailPage<T>(
     val hasNext: Boolean,
 )
 
-internal data class CycleDetailContribution(
-    val label: String,
-    val color: Int,
-    val tag: String,
-)
-
 internal data class CycleDetailContent(
     val habitUuid: String,
     val habitName: String,
@@ -68,7 +62,6 @@ internal data class CycleDetailContent(
     val goalVersion: String?,
     val progress: List<CycleDetailValue>,
     val entries: CycleDetailPage<CycleDetailValue>,
-    val contributions: CycleDetailPage<CycleDetailContribution>,
 )
 
 internal sealed interface CycleDetailWarning {
@@ -82,8 +75,7 @@ internal fun UnifiedStatisticsCycleDetailCompose(
     content: CycleDetailContent?,
     message: String,
     warning: CycleDetailWarning?,
-    onManualPage: (Int) -> Unit,
-    onContributionsPage: (Int) -> Unit,
+    onEntriesPage: (Int) -> Unit,
     onOpenHabit: () -> Unit,
     onDismissWarning: () -> Unit,
     onConfirmWarning: () -> Unit,
@@ -113,7 +105,7 @@ internal fun UnifiedStatisticsCycleDetailCompose(
                 CycleSectionTitle(R.string.unified_statistics_cycle_progress_label)
                 content.progress.forEach { row -> CycleValueRow(row) }
 
-                CycleSectionTitle(R.string.unified_statistics_cycle_manual_entries)
+                CycleSectionTitle(R.string.unified_statistics_cycle_registered_entries)
                 Column(Modifier.fillMaxWidth().testTag("habitCycleEntriesLayout")) {
                     if (content.entries.rows.isEmpty()) {
                         CycleDetailSecondary(
@@ -122,27 +114,7 @@ internal fun UnifiedStatisticsCycleDetailCompose(
                         )
                     }
                     content.entries.rows.forEach { row -> CycleValueRow(row) }
-                    CyclePagination(content.entries, "habitCycleEntries", onManualPage)
-                }
-
-                CycleSectionTitle(R.string.unified_statistics_cycle_contributions)
-                Column(
-                    Modifier.fillMaxWidth().testTag("habitCycleContributionsLayout"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (content.contributions.rows.isEmpty()) {
-                        CycleDetailSecondary(stringResource(R.string.unified_statistics_cycle_no_contributions))
-                    }
-                    content.contributions.rows.forEach { entry ->
-                        Text(
-                            entry.label,
-                            Modifier.fillMaxWidth().testTag(entry.tag)
-                                .background(LocalUHabitComposeColors.current.surfaceVariantColor, RoundedCornerShape(4.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            color = Color(entry.color), fontSize = 13.sp, lineHeight = 17.sp,
-                        )
-                    }
-                    CyclePagination(content.contributions, "habitCycleContributions", onContributionsPage)
+                    CyclePagination(content.entries, "habitCycleEntries", onEntriesPage)
                 }
 
                 CycleDetailButton(

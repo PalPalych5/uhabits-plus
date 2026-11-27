@@ -65,8 +65,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.math.BigDecimal
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -881,12 +879,11 @@ class UnifiedStatisticsHabitOverviewVisualTest {
                 }
                 val quantity = firstCycle.quantity
                 val expectedQuantity = if (quantity.isNumerical) {
-                    formatCycleFixtureAmount(quantity.manualValue, quantity.unit)
+                    formatCycleFixtureAmount(quantity.lowerBound, quantity.unit)
                 } else quantity.booleanManualCount.toString()
                 assertTrue(cycleControl("habitCycleQuantityText").statisticsTexts().any { it.contains(expectedQuantity) })
                 val entryTag = firstCycle.days.firstOrNull()?.let { "habitCycleManualEntry:${it.manualEntry.date.daysSince2000}" }
                 assertTrue(cycleControl(entryTag ?: "habitCycleEntriesEmpty").statisticsTexts().isNotEmpty())
-                cycleControl("habitCycleContributionsLayout")
 
                 // Cancel must keep the detail sheet open, and Continue must launch the existing route.
                 cycleControl("habitCycleOpenHabitButton").click()
@@ -930,7 +927,7 @@ class UnifiedStatisticsHabitOverviewVisualTest {
                 idle()
                 assertNull("All dialogs and bottom sheets must be dismissed", findOpenBottomSheet(controller))
 
-                verifyCycleContributionLedger(controller)
+                verifyCycleRegisteredValues(controller)
 
                 // Verify compact Habits drilldown action strip avoids duplicating main Habits list (R03)
                 device.revealStatisticsReportControl("habitAlphaPreviewList")
@@ -1705,41 +1702,28 @@ class UnifiedStatisticsHabitOverviewVisualTest {
         return if (unit.isBlank()) number else "$number $unit"
     }
 
-    private fun verifyCycleContributionLedger(controller: QaActivityController) {
-        val active = Triple(ACTIVE_CONTRIB_ID, "active", R.string.unified_statistics_cycle_contribution_active)
-        val revoked = Triple(REVOKED_CONTRIB_ID, "revoked", R.string.unified_statistics_cycle_contribution_revoked)
-        val excluded = Triple(EXCLUDED_CONTRIB_ID, "excluded", R.string.unified_statistics_cycle_contribution_excluded)
-
-        for (fixtures in listOf(listOf(active, revoked), listOf(excluded))) {
-            val expectedLabels = linkedMapOf<String, String>()
-            controller.onActivity { activity ->
-                val fragment = statsFragment(activity)
-                val report = requireNotNull(fragment.lastReport)
-                val cycle = requireNotNull(report.habits).allCycles.first { candidate ->
-                    candidate.days.any { day -> day.contributions.any { it.id.value == fixtures.first().first } }
-                }
-                val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
-                for ((id, classification, resource) in fixtures) {
-                    val day = cycle.days.first { entry ->
-                        (entry.contributions + entry.tombstonedContributions).any { it.id.value == id }
-                    }
-                    val fact = (day.contributions + day.tombstonedContributions).single { it.id.value == id }
-                    val timestamp = "${formatStatisticsDate(day.manualEntry.date)} ${clock.format(Date(fact.effectiveTimestamp))}"
-                    val amount = formatCycleFixtureAmount(fact.contributedValue, cycle.quantity.unit)
-                    expectedLabels["habitCycleContribution:$classification:$id"] = activity.getString(resource, amount, timestamp)
-                }
-                UnifiedStatisticsCycleDetailBottomSheet.show(
-                    fragment.childFragmentManager, cycle.key.toString(), report.context.datasetId, statisticsQuerySignature(report.context),
-                )
+    private fun verifyCycleRegisteredValues(controller: QaActivityController) {
+        lateinit var tag: String
+        lateinit var amount: String
+        controller.onActivity { activity ->
+            val fragment = statsFragment(activity)
+            val report = requireNotNull(fragment.lastReport)
+            val cycle = requireNotNull(report.habits).allCycles.first { candidate ->
+                candidate.days.any { day -> day.contributions.any { it.id.value == ACTIVE_CONTRIB_ID } }
             }
-            idle()
-            for ((tag, label) in expectedLabels) {
-                assertEquals("Ledger must render the exact contribution value and source timestamp", label, cycleControl(tag).text)
-            }
-            device.pressBack()
-            idle()
-            assertNull(findOpenBottomSheet(controller))
+            val day = cycle.days.first { entry -> entry.contributions.any { it.id.value == ACTIVE_CONTRIB_ID } }
+            tag = "habitCycleManualEntry:${day.manualEntry.date.daysSince2000}"
+            amount = formatCycleFixtureAmount(requireNotNull(day.totalValue), cycle.quantity.unit)
+            UnifiedStatisticsCycleDetailBottomSheet.show(
+                fragment.childFragmentManager, cycle.key.toString(), report.context.datasetId, statisticsQuerySignature(report.context),
+            )
         }
+        idle()
+        assertEquals("Daily row must show the registered total", amount, cycleControl(tag).text)
+        assertFalse(device.hasObject(By.res("habitCycleContributionsLayout")))
+        device.pressBack()
+        idle()
+        assertNull(findOpenBottomSheet(controller))
     }
 
     private fun assertMinimumTouchTargets(controller: QaActivityController) {

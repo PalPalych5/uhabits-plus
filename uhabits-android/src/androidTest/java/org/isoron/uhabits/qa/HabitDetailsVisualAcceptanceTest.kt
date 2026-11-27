@@ -26,6 +26,11 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.isoron.platform.time.getToday
+import org.isoron.platform.time.startOfLocalDay
+import org.isoron.uhabits.core.containers.HabitRef
+import org.isoron.uhabits.core.contribution.Contribution
+import org.isoron.uhabits.core.contribution.ContributionId
+import org.isoron.uhabits.core.contribution.ContributionSourceType
 import org.isoron.uhabits.BuildConfig
 import org.isoron.uhabits.HabitsApplication
 import org.isoron.uhabits.R
@@ -34,6 +39,7 @@ import org.isoron.uhabits.activities.common.views.FrequencyChartRenderer
 import org.isoron.uhabits.activities.habits.edit.EditHabitActivity
 import org.isoron.uhabits.activities.habits.show.ShowHabitActivity
 import org.isoron.uhabits.activities.main.MainActivity
+import org.isoron.uhabits.core.containers.session.DatasetMode
 import org.isoron.uhabits.core.containers.session.DatasetCapabilities
 import org.isoron.uhabits.core.containers.session.DatasetSessionFactory
 import org.isoron.uhabits.core.containers.session.ExperimentalDatasetMetadata
@@ -86,6 +92,9 @@ class HabitDetailsVisualAcceptanceTest {
                     .writeText(it.databaseFilename)
             }
         } else original.session.copy(
+            mode = if (InstrumentationRegistry.getArguments().getString("calendarTooltip") == "true") {
+                DatasetMode.PRODUCTION_NEXT
+            } else original.session.mode,
             capabilities = DatasetCapabilities.PRODUCTION_NEXT.copy(
                 syncEnabled = false, remoteCallsAllowed = false, backgroundJobsEnabled = false
             )
@@ -271,7 +280,17 @@ class HabitDetailsVisualAcceptanceTest {
             instrumentation.runOnMainSync {
                 component.habitList.add(pages)
                 pages.originalEntries.add(Entry(today, 7_125))
-                minuteHabit.originalEntries.add(Entry(today, 27_000))
+                val recordedAt = startOfLocalDay(today, prefs.midnightDelayHours) + 3_600_000L
+                requireNotNull(component.contributionRepository).record(
+                    Contribution(
+                        ContributionId("qa-calendar-focus"), HabitRef(checkNotNull(minuteHabit.uuid)),
+                        ContributionSourceType.FOCUS_SESSION, "qa-calendar-session",
+                        27_000L, recordedAt, recordedAt, recordedAt
+                    )
+                )
+                check(minuteHabit.originalEntries.get(today).value == Entry.UNKNOWN)
+                val focusDay = requireNotNull(component.effectiveHabitReads).snapshot(minuteHabit).day(today)
+                check(focusDay.totalValue == 27_000L && !focusDay.hasCompleteCoverage) { "Unexpected projected day: $focusDay" }
                 habit.originalEntries.add(Entry(today, Entry.YES_MANUAL))
                 listOf(pages, minuteHabit, habit).forEach { it.recompute() }
             }

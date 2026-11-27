@@ -6,6 +6,8 @@ import org.isoron.platform.time.DayOfWeek
 import org.isoron.platform.time.LocalDate
 import org.isoron.uhabits.activities.settings.SettingsThemePalette
 import org.isoron.uhabits.core.focus.FocusPrimaryTargetType
+import org.isoron.uhabits.core.models.Entry
+import org.isoron.uhabits.core.models.projection.EffectiveHabitDay
 import org.isoron.uhabits.core.models.Frequency
 import org.isoron.uhabits.core.models.HabitGoal
 import org.isoron.uhabits.core.models.NumericalHabitType
@@ -161,6 +163,26 @@ class StatisticsRedesignModelsTest {
         assertEquals(1, pulse.tasksOverdueCount)
         assertEquals(4, pulse.focusSessionCount)
         assertTrue(pulse.focusAvgPerDayFormatted!!.contains("/ день"))
+    }
+
+    @Test
+    fun buildHabitProgressRowDistinguishesMissingFromRegisteredZero() {
+        val missing = makeLimitCycle("habit", "Habit", actualMinutes = 0, limitMinutes = 180)
+        val zero = missing.copy(days = listOf(EffectiveHabitDay(
+            manualEntry = Entry(start, 0),
+            manualValue = 0L,
+            contributionValue = 0L,
+            totalValue = 0L,
+            contributions = emptyList(),
+            isNumerical = true,
+            includedInStatistics = true
+        )))
+        val missingRow = StatisticsRedesignModels.buildHabitProgressRow(missing, ctx, isRussian = true)
+        val zeroRow = StatisticsRedesignModels.buildHabitProgressRow(zero, ctx, isRussian = true)
+        assertEquals("— / 180 мин", missingRow.headlineValue)
+        assertEquals("0 мин / 180 мин", zeroRow.headlineValue)
+        assertEquals(missingRow.progressRatio, zeroRow.progressRatio)
+        assertEquals(missingRow.statusLabel, zeroRow.statusLabel)
     }
 
     @Test

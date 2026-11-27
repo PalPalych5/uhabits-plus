@@ -251,26 +251,12 @@ class ContainerStatisticsActivity : AppCompatActivity() {
             val habit = appComponent.habitList.getByUUID(row.habitRef.uuid)
             val habitColor = habit?.let { themeSwitcher.currentTheme.color(it.color).toInt() } ?: palette.accent
             val progressText = if (row.isNumerical) {
-                val currentVal = row.totalValue ?: 0L
+                val currentVal = row.totalValue?.let { ContainerStatisticsLogic.formatNumber(it / 1000.0) } ?: "—"
                 val targetVal = row.targetValue ?: 0.0
                 val unitStr = row.unit?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""
                 "$currentVal / ${ContainerStatisticsLogic.formatNumber(targetVal)}$unitStr"
             } else {
                 "${row.completedDaysCount} / ${row.totalDaysCount} d"
-            }
-            val focusContributionText = if (row.contributionValue > 0L) {
-                val valueStr = when {
-                    row.unit.equals("min", ignoreCase = true) ->
-                        ContainerStatisticsLogic.formatDuration(row.contributionValue * 60000L)
-                    row.unit.equals("s", ignoreCase = true) || row.unit.equals("sec", ignoreCase = true) ->
-                        ContainerStatisticsLogic.formatDuration(row.contributionValue * 1000L)
-                    row.unit.equals("h", ignoreCase = true) || row.unit.equals("hours", ignoreCase = true) ->
-                        ContainerStatisticsLogic.formatDuration(row.contributionValue * 3600000L)
-                    else -> "${row.contributionValue} ${row.unit.orEmpty()}".trim()
-                }
-                getString(R.string.container_statistics_habits_focus_contribution, valueStr)
-            } else {
-                null
             }
             ContainerHabitRowUiModel(
                 uuid = row.habitRef.uuid,
@@ -278,7 +264,6 @@ class ContainerStatisticsActivity : AppCompatActivity() {
                 colorArgb = habitColor,
                 goalStatus = row.goalStatus,
                 progressText = progressText,
-                focusContributionText = focusContributionText,
             )
         }
 

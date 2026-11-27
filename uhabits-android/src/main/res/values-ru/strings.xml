@@ -1450,6 +1450,6 @@
     <string name="habit_calendar_done">Выполнено</string>
     <string name="habit_calendar_not_done">Не выполнено</string>
     <string name="habit_calendar_excused">Выполнение не требовалось</string>
-    <string name="habit_calendar_quantity_lower_bound">≥ %1$s</string>
     <string name="habit_calendar_minutes">%1$s мин</string>
+    <string name="unified_statistics_cycle_registered_entries">Записи по дням</string>
 </resources>

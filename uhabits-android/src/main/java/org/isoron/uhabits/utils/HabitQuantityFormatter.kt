@@ -5,14 +5,18 @@ import java.math.RoundingMode
 import java.text.NumberFormat
 import java.util.Locale
 
-/** Display conversion only. Lower bounds must never round upwards into stronger evidence. */
+/** Display conversion only. Registered quantities use the same precision irrespective of source. */
 object HabitQuantityFormatter {
     data class Amount(val number: String, val unit: String) {
         override fun toString() = "$number $unit".trim()
     }
 
-    fun format(value: Double, unit: String, lowerBound: Boolean = false,
-               locale: Locale = Locale.getDefault(), compact: Boolean = false): Amount {
+    fun format(
+        value: Double,
+        unit: String,
+        locale: Locale = Locale.getDefault(),
+        compact: Boolean = false
+    ): Amount {
         val russian = locale.language == "ru"
         val isMinute = unit.isMinuteUnit()
         val liters = unit.trim().lowercase() in setOf("мл", "ml") && value >= 1000
@@ -35,7 +39,7 @@ object HabitQuantityFormatter {
                 liters -> 2
                 else -> 3
             }
-            roundingMode = if (lowerBound) RoundingMode.DOWN else RoundingMode.HALF_UP
+            roundingMode = RoundingMode.HALF_UP
             isGroupingUsed = quantity >= 1000
         }.format(quantity)
         return Amount(number + suffix, displayUnit)

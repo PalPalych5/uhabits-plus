@@ -32,14 +32,12 @@ import org.isoron.uhabits.core.statistics.HabitCycleLifecycle
 import org.isoron.uhabits.core.statistics.HabitCycleOutcome
 import org.isoron.uhabits.core.statistics.StatisticsQueryContext
 import org.isoron.uhabits.core.statistics.UnifiedStatisticsReport
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
  * Detailed modal inspection sheet for a single HabitCycle fact (C1-C7).
- * Displays full dates, goal version, native units/target, coverage, manual entries,
- * active/revoked contributions, and provides safe entry to existing ShowHabitActivity
+ * Displays full dates, goal version, native units/target, coverage,
+ * daily registered values and provides safe entry to existing ShowHabitActivity
  * with an explicit unfiltered period warning.
  */
 class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
@@ -47,25 +45,10 @@ class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
     private var cycleKeyString: String? = null
     private var datasetId: String? = null
     private var querySignature: String? = null
-    private var manualEntriesPage: Int = 0
-    private var contributionsPage: Int = 0
+    private var entriesPage: Int = 0
     private var content by mutableStateOf<CycleDetailContent?>(null)
     private var message by mutableStateOf("")
     private var warning by mutableStateOf<CycleDetailWarning?>(null)
-
-    private enum class ContributionClassification {
-        ACTIVE,
-        EXCLUDED,
-        REVOKED,
-    }
-
-    private data class ClassifiedContributionFact(
-        val id: String,
-        val date: LocalDate,
-        val value: Long,
-        val timestamp: Long,
-        val classification: ContributionClassification,
-    )
 
     private val palette: SettingsThemePalette get() = MainTabsThemeBridge.resolve(requireContext())
     private val activeLocale: Locale
@@ -81,8 +64,7 @@ class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
             cycleKeyString = args.getString(ARG_CYCLE_KEY)
             datasetId = args.getString(ARG_DATASET_ID)
             querySignature = args.getString(ARG_QUERY_SIGNATURE)
-            manualEntriesPage = args.getInt(ARG_MANUAL_PAGE, 0)
-            contributionsPage = args.getInt(ARG_CONTRIBUTIONS_PAGE, 0)
+            entriesPage = args.getInt(ARG_MANUAL_PAGE, 0)
         }
     }
 
@@ -91,8 +73,7 @@ class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
         outState.putString(ARG_CYCLE_KEY, cycleKeyString)
         outState.putString(ARG_DATASET_ID, datasetId)
         outState.putString(ARG_QUERY_SIGNATURE, querySignature)
-        outState.putInt(ARG_MANUAL_PAGE, manualEntriesPage)
-        outState.putInt(ARG_CONTRIBUTIONS_PAGE, contributionsPage)
+        outState.putInt(ARG_MANUAL_PAGE, entriesPage)
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -126,12 +107,8 @@ class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
                         content = content,
                         message = message,
                         warning = warning,
-                        onManualPage = { offset ->
-                            manualEntriesPage += offset
-                            populateContent()
-                        },
-                        onContributionsPage = { offset ->
-                            contributionsPage += offset
+                        onEntriesPage = { offset ->
+                            entriesPage += offset
                             populateContent()
                         },
                         onOpenHabit = ::requestOpenHabit,
@@ -217,63 +194,19 @@ class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
         val (outcome, tint) = resolveOutcomeBadge(cycle, report.context)
 
         val q = cycle.quantity
-        val entries = pageOf(cycle.days, manualEntriesPage) { day ->
+        val entries = pageOf(cycle.days, entriesPage) { day ->
             val dateStr = formatStatisticsDate(day.manualEntry.date)
             val entryDesc = when {
                 day.isSkipped -> if (isRussian) "Пропуск (SKIP)" else "Skip (SKIP)"
                 !q.isNumerical && day.manualEntry.value == Entry.YES_MANUAL -> if (isRussian) "Да (выполнено)" else "Yes"
                 !q.isNumerical && day.manualEntry.value == Entry.NO -> if (isRussian) "Нет" else "No"
                 !q.isNumerical && day.manualEntry.value == Entry.YES_AUTO -> if (isRussian) "Автоматическая отметка · не действие" else "Automatic mark · not an action"
-                q.isNumerical && day.manualValue != null -> formatNumericalValue(requireNotNull(day.manualValue), q.unit)
+                q.isNumerical && day.totalValue != null -> formatNumericalValue(requireNotNull(day.totalValue), q.unit)
                 else -> if (isRussian) "Без данных" else "No data"
             }
             CycleDetailValue(dateStr, entryDesc, "habitCycleManualEntry:${day.manualEntry.date.daysSince2000}")
         }
-        manualEntriesPage = entries.index
-
-        val allContributionFacts = mutableListOf<ClassifiedContributionFact>()
-        cycle.days.forEach { day ->
-            day.contributions.forEach { c ->
-                val classification = if (day.isSkipped || !day.includedInStatistics) {
-                    ContributionClassification.EXCLUDED
-                } else {
-                    ContributionClassification.ACTIVE
-                }
-                allContributionFacts.add(
-                    ClassifiedContributionFact(
-                        id = c.id.value,
-                        date = day.manualEntry.date,
-                        value = c.contributedValue,
-                        timestamp = c.effectiveTimestamp,
-                        classification = classification
-                    )
-                )
-            }
-            day.tombstonedContributions.forEach { t ->
-                allContributionFacts.add(
-                    ClassifiedContributionFact(
-                        id = t.id.value,
-                        date = day.manualEntry.date,
-                        value = t.contributedValue,
-                        timestamp = t.effectiveTimestamp,
-                        classification = ContributionClassification.REVOKED
-                    )
-                )
-            }
-        }
-        val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-        val contributions = pageOf(allContributionFacts, contributionsPage) { fact ->
-            val amount = formatNumericalValue(fact.value, cycle.quantity.unit)
-            val timestamp = "${formatStatisticsDate(fact.date)} ${timeFormat.format(Date(fact.timestamp))}"
-            val (labelRes, tintColor) = when (fact.classification) {
-                ContributionClassification.ACTIVE -> R.string.unified_statistics_cycle_contribution_active to palette.onSurface
-                ContributionClassification.EXCLUDED -> R.string.unified_statistics_cycle_contribution_excluded to 0xFFFF9800.toInt()
-                ContributionClassification.REVOKED -> R.string.unified_statistics_cycle_contribution_revoked to 0xFFE53935.toInt()
-            }
-            val classification = fact.classification.name.lowercase(Locale.ROOT)
-            CycleDetailContribution(getString(labelRes, amount, timestamp), tintColor, "habitCycleContribution:$classification:${fact.id}")
-        }
-        contributionsPage = contributions.index
+        entriesPage = entries.index
 
         content = CycleDetailContent(
             habitUuid = cycle.habitUuid,
@@ -286,7 +219,6 @@ class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
             goalVersion = version,
             progress = progressRows(cycle),
             entries = entries,
-            contributions = contributions,
         )
     }
 
@@ -294,28 +226,17 @@ class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
         val rows = mutableListOf<CycleDetailValue>()
         val q = cycle.quantity
         if (q.isNumerical) {
-            val manualStr = formatNumericalValue(q.manualValue, q.unit)
-            val activeContribStr = formatNumericalValue(q.activeContributionValue, q.unit)
-            val total = if (cycle.outcome == HabitCycleOutcome.UNAVAILABLE) {
-                getString(R.string.unified_statistics_domain_failed)
-            } else {
-                (if (q.hasCompleteCoverage) "" else "≥") + formatNumericalValue(q.lowerBound, q.unit)
+            val recordedDays = cycle.days.count { it.totalValue != null && it.includedInStatistics && !it.isSkipped }
+            val total = when {
+                cycle.outcome == HabitCycleOutcome.UNAVAILABLE -> getString(R.string.unified_statistics_domain_failed)
+                recordedDays == 0 -> "—"
+                else -> formatNumericalValue(q.lowerBound, q.unit)
             }
-            rows.add(CycleDetailValue(if (isRussian) "Всего:" else "Total:", total))
-            rows.add(CycleDetailValue(if (isRussian) "Ручные записи:" else "Manual entries:", manualStr, "habitCycleQuantityText"))
-            rows.add(CycleDetailValue(if (isRussian) "Активные начисления:" else "Active contributions:", activeContribStr))
-            if (q.excludedContributionValue > 0L) {
-                val excludedContribStr = formatNumericalValue(q.excludedContributionValue, q.unit)
-                rows.add(CycleDetailValue(if (isRussian) "Исключённые начисления:" else "Excluded contributions:", excludedContribStr))
-            }
-            if (q.revokedContributionValue > 0L) {
-                val revokedContribStr = formatNumericalValue(q.revokedContributionValue, q.unit)
-                rows.add(CycleDetailValue(if (isRussian) "Отозванные начисления:" else "Revoked contributions:", revokedContribStr))
-            }
+            rows.add(CycleDetailValue(if (isRussian) "Всего:" else "Total:", total, "habitCycleQuantityText"))
             val daysCoverageStr = if (isRussian) {
-                "Дней с данными: ${q.knownDays} из ${q.totalDays} · пропусков (SKIP): ${q.skippedDays}"
+                "Дней с данными: ${recordedDays} из ${q.totalDays} · пропусков (SKIP): ${q.skippedDays}"
             } else {
-                "Days with data: ${q.knownDays} of ${q.totalDays} · skips: ${q.skippedDays}"
+                "Days with data: ${recordedDays} of ${q.totalDays} · skips: ${q.skippedDays}"
             }
             rows.add(CycleDetailValue(daysCoverageStr, secondary = true))
         } else {
@@ -446,7 +367,6 @@ class UnifiedStatisticsCycleDetailBottomSheet : BottomSheetDialogFragment() {
         private const val ARG_DATASET_ID = "arg_dataset_id"
         private const val ARG_QUERY_SIGNATURE = "arg_query_signature"
         private const val ARG_MANUAL_PAGE = "arg_manual_page"
-        private const val ARG_CONTRIBUTIONS_PAGE = "arg_contributions_page"
 
         fun show(
             fragmentManager: FragmentManager,
