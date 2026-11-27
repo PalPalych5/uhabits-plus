@@ -20,6 +20,7 @@
 package org.isoron.uhabits.core.ui.screens.habits.show
 
 import org.isoron.uhabits.core.commands.CommandRunner
+import org.isoron.uhabits.core.models.Entry
 import org.isoron.uhabits.core.models.Habit
 import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.models.PaletteColor
@@ -36,6 +37,7 @@ import org.isoron.uhabits.core.ui.screens.habits.show.views.BarCardState
 import org.isoron.uhabits.core.ui.screens.habits.show.views.FrequencyCardPresenter
 import org.isoron.uhabits.core.ui.screens.habits.show.views.FrequencyCardState
 import org.isoron.uhabits.core.ui.screens.habits.show.views.HistoryCardPresenter
+import org.isoron.uhabits.core.ui.screens.habits.show.views.HistoryDayDetails
 import org.isoron.uhabits.core.ui.screens.habits.show.views.HistoryCardState
 import org.isoron.uhabits.core.ui.screens.habits.show.views.NotesCardPresenter
 import org.isoron.uhabits.core.ui.screens.habits.show.views.NotesCardState
@@ -178,11 +180,38 @@ class ShowHabitPresenter(
                 firstWeekday = preferences.firstWeekday,
                 today = today
             )
-            val baseWithFullStreaks = base.copy(streaks = legacyStreaks)
+            val dayDetails = buildMap {
+                for (entry in habit.originalEntries.getKnown()) {
+                    if (entry.date > today) continue
+                    val goal = if (habit.isNumerical) habit.goalAt(entry.date) else null
+                    HistoryDayDetails.fromEntry(entry.value, goal)?.let { put(entry.date, it) }
+                }
+                if (habit.isNumerical && snapshot != null) {
+                    for (day in snapshot.days) {
+                        val date = day.manualEntry.date
+                        if (date > today) continue
+                        val total = day.totalValue
+                        if (total != null) {
+                            put(date, HistoryDayDetails.Quantity(total, habit.goalAt(date), !day.hasCompleteCoverage))
+                        }
+                    }
+                } else if (!habit.isNumerical) {
+                    val first = today.minus(base.history.series.lastIndex.coerceAtLeast(0))
+                    for (entry in readHabit.computedEntries.getByInterval(first, today)) {
+                        if (entry.value == Entry.YES_AUTO && entry.date !in this) {
+                            put(entry.date, HistoryDayDetails.Status.EXCUSED)
+                        }
+                    }
+                }
+            }
+            val baseWithFullStreaks = base.copy(
+                streaks = legacyStreaks,
+                history = base.history.copy(dayDetails = dayDetails)
+            )
             if (snapshot == null) return baseWithFullStreaks
             val oldest = habit.effectiveStatisticsStartDate() ?: snapshot.observedFrom ?: today
             val historyDates = readHabit.computedEntries.getByInterval(oldest, today).map { it.date }
-            val history = if (habit.isNumerical) base.history.copy(
+            val history = if (habit.isNumerical) baseWithFullStreaks.history.copy(
                 series = historyDates.mapIndexed { index, date ->
                     val status = if (habit.goalAt(date).targetType == org.isoron.uhabits.core.models.NumericalHabitType.AT_MOST) {
                         try { snapshot.goalAchievementOn(date).status } catch (_: HabitProjectionIntegrityException) {
@@ -202,7 +231,7 @@ class ShowHabitPresenter(
                     }
                 },
                 notesIndicators = historyDates.map { snapshot.day(it).manualEntry.notes.isNotEmpty() }
-            ) else base.history
+            ) else baseWithFullStreaks.history
             val streaks = snapshot.streakResult.streaks
             val latest = streaks?.firstOrNull()
             var goalAchievementUnavailable = false

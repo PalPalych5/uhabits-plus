@@ -9,6 +9,7 @@ import org.isoron.uhabits.core.models.*
 import org.isoron.uhabits.core.models.projection.*
 import org.isoron.uhabits.core.preferences.MemoryStorage
 import org.isoron.uhabits.core.preferences.Preferences
+import org.isoron.uhabits.core.ui.screens.habits.show.views.HistoryDayDetails
 import org.isoron.uhabits.core.ui.views.LightTheme
 import kotlin.test.*
 
@@ -43,6 +44,27 @@ class EffectiveShowHabitPresenterTest : BaseUnitTest() {
         assertFalse(effective.hasIncompleteCoverage)
     }
 
+    @Test fun calendarDistinguishesBinaryRecordsWithEffectiveSnapshot() {
+        val today = getToday()
+        val h = modelFactory.buildHabit().apply {
+            uuid = "calendar-binary"
+            frequency = Frequency.DAILY
+            originalEntries.add(Entry(today, Entry.YES_MANUAL))
+            originalEntries.add(Entry(today.minus(1), Entry.NO))
+            originalEntries.add(Entry(today.minus(3), Entry.SKIP))
+            originalEntries.add(Entry(today.plus(1), Entry.YES_MANUAL))
+            recompute()
+        }
+        val state = ShowHabitPresenter.buildState(
+            h, Preferences(MemoryStorage()), LightTheme(), snapshot(h, MemoryContributionRepository())
+        )
+        assertEquals(HistoryDayDetails.Status.DONE, state.history.dayDetails[today])
+        assertEquals(HistoryDayDetails.Status.NOT_DONE, state.history.dayDetails[today.minus(1)])
+        assertNull(state.history.dayDetails[today.minus(2)])
+        assertEquals(HistoryDayDetails.Status.SKIPPED, state.history.dayDetails[today.minus(3)])
+        assertNull(state.history.dayDetails[today.plus(1)])
+    }
+
     @Test fun automaticOnlyHistoryIsVisibleAndScoreIsConservativelyUnavailable() {
         val h = habit(); val repo = MemoryContributionRepository(); val date = getToday().minus(1)
         val timestamp = startOfLocalDay(date) + 1000
@@ -51,6 +73,10 @@ class EffectiveShowHabitPresenterTest : BaseUnitTest() {
         val state = ShowHabitPresenter.buildState(h, Preferences(MemoryStorage()), LightTheme(), snapshot(h, repo))
         assertEquals(2, state.history.series.size)
         assertEquals(org.isoron.uhabits.core.ui.views.HistoryChart.Square.GREY, state.history.series[1])
+        assertEquals(
+            HistoryDayDetails.Quantity(45_000, h.goalAt(date), lowerBound = true),
+            state.history.dayDetails[date]
+        )
         assertTrue(state.hasAutomaticQuantity)
         assertTrue(state.hasIncompleteCoverage)
         assertFalse(state.scoreUnavailable)
