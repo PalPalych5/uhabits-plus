@@ -29,6 +29,7 @@ import org.isoron.uhabits.core.models.Entry.Companion.SKIP
 import org.isoron.uhabits.core.models.Entry.Companion.YES_AUTO
 import org.isoron.uhabits.core.models.Entry.Companion.YES_MANUAL
 import org.isoron.uhabits.core.models.Habit
+import org.isoron.uhabits.core.models.HabitGoal
 import org.isoron.uhabits.core.models.HabitList
 import org.isoron.uhabits.core.models.MissingDataPolicy
 import org.isoron.uhabits.core.models.NumericalHabitType.AT_LEAST
@@ -53,8 +54,29 @@ data class HistoryCardState(
     val defaultSquare: HistoryChart.Square,
     val notesIndicators: List<Boolean>,
     val theme: Theme,
-    val today: LocalDate
+    val today: LocalDate,
+    val dayDetails: Map<LocalDate, HistoryDayDetails> = emptyMap()
 )
+
+sealed interface HistoryDayDetails {
+    enum class Status : HistoryDayDetails { DONE, NOT_DONE, SKIPPED, EXCUSED }
+    data class Quantity(
+        val scaledValue: Long,
+        val goal: HabitGoal,
+        val lowerBound: Boolean = false
+    ) : HistoryDayDetails
+
+    companion object {
+        internal fun fromEntry(value: Int, goal: HabitGoal?): HistoryDayDetails? = when {
+            value == Entry.UNKNOWN -> null
+            value == Entry.SKIP -> Status.SKIPPED
+            goal != null -> Quantity(value.toLong(), goal)
+            value == Entry.YES_MANUAL -> Status.DONE
+            value == Entry.YES_AUTO -> Status.EXCUSED
+            else -> Status.NOT_DONE
+        }
+    }
+}
 
 class HistoryCardPresenter(
     val commandRunner: CommandRunner,

@@ -46,7 +46,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -203,14 +208,13 @@ internal fun FrequencyChartCanvas(
         scope.launch(start = CoroutineStart.UNDISPATCHED) { scrollState.snapBy(delta) }
     }
 
-    var selected by remember(frequency, firstWeekday) { mutableStateOf<FrequencyChartRenderer.Marker?>(null) }
+    var selected by remember(frequency, firstWeekday) { mutableStateOf<ChartMarkerSelection<FrequencyChartRenderer.Marker>?>(null) }
     LaunchedEffect(isParentScrolling) {
         if (isParentScrolling) selected = null
     }
-    val tooltipGap = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
-    val tooltipColors = if (markerLabel != null) LocalUHabitComposeColors.current else null
 
-    val tooltipLabel = selected?.let { markerLabel?.invoke(it) }
+    val selection = selected
+    val tooltipLabel = selection?.let { markerLabel?.invoke(it.marker) }
     Box(if (tooltipLabel == null) modifier else modifier.semantics { contentDescription = tooltipLabel }) {
         Canvas(
             modifier = Modifier.matchParentSize()
@@ -224,11 +228,13 @@ internal fun FrequencyChartCanvas(
                 .then(if (markerLabel == null) Modifier else Modifier.pointerInput(frequency, firstWeekday) {
                     detectTapGestures(onTap = { point ->
                         selected = renderer.markerAt(point.x, point.y, frequency, scrollState.dataOffset, firstWeekday)
+                            ?.let { ChartMarkerSelection(it, point) }
                     })
                 })
                 .then(if (markerLabel == null) Modifier else Modifier.pointerInput(frequency, firstWeekday) {
                     fun select(point: androidx.compose.ui.geometry.Offset) {
                         selected = renderer.markerAt(point.x, point.y, frequency, scrollState.dataOffset, firstWeekday)
+                            ?.let { ChartMarkerSelection(it, point) }
                     }
                     detectDragGesturesAfterLongPress(
                         onDragStart = ::select,
@@ -261,82 +267,94 @@ internal fun FrequencyChartCanvas(
                 )
             }
         }
-        val marker = selected
-        if (marker != null && tooltipLabel != null && tooltipColors != null) {
-            Popup(
-                popupPositionProvider = remember(marker, tooltipGap) {
-                    object : PopupPositionProvider {
-                        override fun calculatePosition(
-                            anchorBounds: IntRect,
-                            windowSize: IntSize,
-                            layoutDirection: LayoutDirection,
-                            popupContentSize: IntSize
-                        ): IntOffset {
-                            val x = anchorBounds.left + marker.x.roundToInt()
-                            val y = anchorBounds.top + marker.y.roundToInt()
-                            val right = x + tooltipGap
-                            val left = x - tooltipGap - popupContentSize.width
-                            val above = y - tooltipGap - popupContentSize.height
-                            return IntOffset(
-                                (if (right + popupContentSize.width <= windowSize.width) right else left)
-                                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-                                (if (above >= 0) above else y + tooltipGap)
-                                    .coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
-                            )
-                        }
-                    }
-                },
-                onDismissRequest = { selected = null }
-            ) {
-                val lines = tooltipLabel.split("\n")
-                val datePart = lines.firstOrNull().orEmpty()
-                val valuePart = lines.getOrNull(1)
+        if (selection != null && tooltipLabel != null) {
+            val marker = selection.marker
+            ChartMarkerPopup(Offset(marker.x, marker.y), selection.touch, tooltipLabel) { selected = null }
+        }
+    }
+}
 
-                val popupBg = if (tooltipColors.isPureBlack) {
-                    Color(0xFF141414).copy(alpha = 0.95f)
-                } else {
-                    tooltipColors.dialogSurfaceColor.copy(alpha = 0.94f)
+@Composable
+internal fun ChartMarkerPopup(anchor: Offset, touch: Offset, tooltipLabel: String, onDismiss: () -> Unit) {
+    val density = LocalDensity.current
+    val fingerRadius = with(density) { 28.dp.roundToPx() }
+    val safeDrawing = WindowInsets.safeDrawing
+    val root = LocalView.current.rootView
+    val tooltipColors = LocalUHabitComposeColors.current
+    Popup(
+        popupPositionProvider = remember(anchor, touch, fingerRadius, density, safeDrawing, root) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(
+                    anchorBounds: IntRect,
+                    windowSize: IntSize,
+                    layoutDirection: LayoutDirection,
+                    popupContentSize: IntSize
+                ): IntOffset {
+                    val left = safeDrawing.getLeft(density, layoutDirection).coerceAtMost(windowSize.width)
+                    val top = safeDrawing.getTop(density).coerceAtMost(windowSize.height)
+                    val right = minOf(windowSize.width, root.width - safeDrawing.getRight(density, layoutDirection))
+                    val bottom = minOf(windowSize.height, root.height - safeDrawing.getBottom(density))
+                    val available = IntRect(left, top, maxOf(left, right), maxOf(top, bottom))
+                    val origin = anchorBounds.topLeft
+                    return chartMarkerPopupPosition(
+                        available = available,
+                        popupSize = popupContentSize,
+                        anchor = origin + IntOffset(anchor.x.roundToInt(), anchor.y.roundToInt()),
+                        touch = origin + IntOffset(touch.x.roundToInt(), touch.y.roundToInt()),
+                        fingerRadius = fingerRadius
+                    )
                 }
-                val borderStroke = BorderStroke(
-                    0.5.dp,
-                    if (tooltipColors.isPureBlack) Color(0x33FFFFFF) else tooltipColors.dialogBorderColor.copy(alpha = 0.35f)
+            }
+        },
+        onDismissRequest = onDismiss
+    ) {
+        val lines = tooltipLabel.split("\n")
+        val datePart = lines.firstOrNull().orEmpty()
+        val valuePart = lines.getOrNull(1)
+
+        val popupBg = if (tooltipColors.isPureBlack) {
+            Color(0xFF141414).copy(alpha = 0.95f)
+        } else {
+            tooltipColors.dialogSurfaceColor.copy(alpha = 0.94f)
+        }
+        val borderStroke = BorderStroke(
+            0.5.dp,
+            if (tooltipColors.isPureBlack) Color(0x33FFFFFF) else tooltipColors.dialogBorderColor.copy(alpha = 0.35f)
+        )
+
+        Column(
+            modifier = Modifier
+                .shadow(4.dp, RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(6.dp))
+                .background(popupBg)
+                .border(borderStroke, RoundedCornerShape(6.dp))
+                .padding(horizontal = 9.dp, vertical = 5.dp)
+                .semantics {
+                    contentDescription = tooltipLabel
+                }
+        ) {
+            if (datePart.isNotBlank()) {
+                Text(
+                    text = datePart,
+                    style = TextStyle(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = tooltipColors.secondaryColor,
+                        lineHeight = 14.sp
+                    )
                 )
-
-                Column(
-                    modifier = Modifier
-                        .shadow(4.dp, RoundedCornerShape(6.dp))
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(popupBg)
-                        .border(borderStroke, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                        .semantics {
-                            contentDescription = tooltipLabel
-                        }
-                ) {
-                    if (datePart.isNotBlank()) {
-                        Text(
-                            text = datePart,
-                            style = TextStyle(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = tooltipColors.secondaryColor,
-                                lineHeight = 14.sp
-                            )
-                        )
-                    }
-                    if (!valuePart.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = valuePart,
-                            style = TextStyle(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = tooltipColors.foregroundColor,
-                                lineHeight = 16.sp
-                            )
-                        )
-                    }
-                }
+            }
+            if (!valuePart.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = valuePart,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tooltipColors.foregroundColor,
+                        lineHeight = 16.sp
+                    )
+                )
             }
         }
     }

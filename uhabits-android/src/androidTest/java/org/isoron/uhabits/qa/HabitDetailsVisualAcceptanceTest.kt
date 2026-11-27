@@ -3,6 +3,17 @@
 package org.isoron.uhabits.qa
 
 import android.content.Intent
+import android.app.LocaleManager
+import android.os.LocaleList
+import android.graphics.Bitmap
+import android.graphics.Rect
+import androidx.test.uiautomator.BySelector
+import kotlin.math.roundToInt
+import org.isoron.platform.gui.AndroidCanvas
+import org.isoron.platform.time.JavaLocalDateFormatter
+import org.isoron.uhabits.core.ui.views.HistoryChart
+import org.isoron.uhabits.core.ui.views.LightTheme
+import java.util.Locale
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.InputDevice
@@ -108,6 +119,31 @@ class HabitDetailsVisualAcceptanceTest {
             device.waitForIdle()
         }
 
+        fun holdAt(x: Float, y: Float, action: () -> Unit) {
+            val down = SystemClock.uptimeMillis()
+            fun touch(code: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), code, x, y, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) }
+                finally { event.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN)
+            try { action() }
+            finally { touch(MotionEvent.ACTION_UP) }
+        }
+
+        fun checkPopupClearOfTouch(selector: BySelector, x: Float, y: Float, density: Double) {
+            val popup = device.findObjects(selector).map { it.visibleBounds }
+                .minBy { it.width().toLong() * it.height() }
+            // Leave one physical pixel for rounding of the injected Float coordinate.
+            val radius = (28 * density).roundToInt() - 1
+            val finger = Rect(x.roundToInt() - radius, y.roundToInt() - radius,
+                x.roundToInt() + radius, y.roundToInt() + radius)
+            check(!Rect.intersects(popup, finger)) { "Popup $popup intersects finger zone $finger" }
+            check(popup.left >= 0 && popup.top >= 0 &&
+                popup.right <= device.displayWidth && popup.bottom <= device.displayHeight)
+        }
+
         val today = getToday()
         val model = component.modelFactory
         val habit = model.buildHabit().apply {
@@ -166,6 +202,207 @@ class HabitDetailsVisualAcceptanceTest {
                     frequency = Frequency.DAILY
                 })
             }
+        }
+
+        if (InstrumentationRegistry.getArguments().getString("frequencyTooltip") == "true") {
+            val args = InstrumentationRegistry.getArguments()
+            val theme = args.getString("tooltipTheme", "light")
+            instrumentation.runOnMainSync {
+                prefs.theme = if (theme == "light") ThemeSwitcher.THEME_LIGHT else ThemeSwitcher.THEME_DARK
+                prefs.isPureBlackEnabled = theme == "amoled"
+                args.getString("tooltipLocale")?.let {
+                    app.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(it)
+                }
+            }
+            ActivityScenario.launch<ShowHabitActivity>(IntentFactory().startShowHabitActivity(app, habit)).use { scenario ->
+                var density = 1.0
+                scenario.onActivity { density = it.resources.displayMetrics.density.toDouble() }
+                val chartHeight = (180 * density).toInt()
+                val selector = id("habit_frequency_chart")
+                repeat(12) {
+                    if ((device.findObject(selector)?.visibleBounds?.height() ?: 0) < chartHeight - 1) swipeUp()
+                }
+                val bounds = checkNotNull(device.wait(Until.findObject(selector), 5000)).visibleBounds
+                check(bounds.height() >= chartHeight - 1)
+                val renderer = FrequencyChartRenderer()
+                val rowHeight = renderer.updateSize(bounds.width(), bounds.height())
+                val frequency = habit.originalEntries.computeWeekdayFrequency(false)
+                val markers = (bounds.width() - 1 downTo 0 step 4).asSequence().flatMap { x ->
+                    (0..6).asSequence().mapNotNull { row ->
+                        renderer.markerAt(x.toFloat(), (row + 0.5f) * rowHeight, frequency, 0, prefs.firstWeekday)
+                    }
+                }.distinct().toList()
+                val marker = markers.first()
+                val x = bounds.left + marker.x
+                val y = bounds.top + marker.y
+                val monthPattern = if (marker.month.year == today.year) "[^0-9]+" else ".*${marker.month.year}.*"
+                val tooltip = By.desc(Pattern.compile("(?s)$monthPattern · [^\\s]+\n" + marker.value))
+                check(device.click(x.toInt(), y.toInt()))
+                check(device.wait(Until.hasObject(tooltip), 4000))
+                checkPopupClearOfTouch(tooltip, x, y, density)
+                device.click(bounds.centerX(), bounds.bottom - 2)
+                check(device.wait(Until.gone(tooltip), 4000))
+                val upper = markers.minBy { it.y }
+                val lower = markers.maxBy { it.y }
+                check(lower.y > upper.y)
+                for ((name, point) in listOf("upper" to upper, "lower" to lower)) {
+                    val touchX = bounds.left + point.x
+                    val touchY = bounds.top + point.y
+                    val popup = By.desc(Pattern.compile("(?s).+\n" + point.value))
+                    holdAt(touchX, touchY) {
+                        check(device.wait(Until.hasObject(popup), 4000))
+                        checkPopupClearOfTouch(popup, touchX, touchY, density)
+                        check(device.takeScreenshot(File(output, "frequency-$name.png")))
+                    }
+                    check(device.wait(Until.gone(popup), 4000))
+                }
+            }
+            return
+        }
+
+        if (InstrumentationRegistry.getArguments().getString("calendarTooltip") == "true") {
+            val pages = model.buildHabit().apply {
+                name = "QA Calendar Pages"
+                type = HabitType.NUMERICAL
+                unit = "pages"
+                targetValue = 10.0
+                frequency = Frequency.DAILY
+            }
+            instrumentation.runOnMainSync {
+                component.habitList.add(pages)
+                pages.originalEntries.add(Entry(today, 7_125))
+                minuteHabit.originalEntries.add(Entry(today, 27_000))
+                habit.originalEntries.add(Entry(today, Entry.YES_MANUAL))
+                listOf(pages, minuteHabit, habit).forEach { it.recompute() }
+            }
+            val cases = listOf(
+                Triple(habit, "binary", ThemeSwitcher.THEME_LIGHT),
+                Triple(pages, "quantity", ThemeSwitcher.THEME_DARK),
+                Triple(minuteHabit, "duration", ThemeSwitcher.THEME_DARK)
+            )
+            for ((item, name, theme) in cases) {
+                val before = item.originalEntries.getKnown()
+                instrumentation.runOnMainSync {
+                    prefs.theme = theme
+                    prefs.isPureBlackEnabled = name == "duration"
+                    prefs.sectionLayoutMode = if (name == "quantity") {
+                        Preferences.SECTION_LAYOUT_CLASSIC
+                    } else Preferences.SECTION_LAYOUT_CARDS
+                    app.getSystemService(LocaleManager::class.java).applicationLocales =
+                        LocaleList.forLanguageTags(if (name == "duration") "ru" else "en")
+                }
+                ActivityScenario.launch<ShowHabitActivity>(IntentFactory().startShowHabitActivity(app, item)).use { scenario ->
+                    lateinit var calendarLabel: String
+                    lateinit var expected: String
+                    lateinit var editLabel: String
+                    var density = 1.0
+                    scenario.onActivity {
+                        calendarLabel = it.getString(R.string.calendar)
+                        editLabel = it.getString(R.string.edit)
+                        density = it.resources.displayMetrics.density.toDouble()
+                        expected = when (name) {
+                            "binary" -> it.getString(R.string.habit_calendar_done)
+                            "quantity" -> "7.125 pages"
+                            else -> "27 мин"
+                        }
+                    }
+                    val selector = By.desc(calendarLabel)
+                    val chartHeight = (160 * density).toInt()
+                    repeat(18) {
+                        val visible = device.findObject(selector)?.visibleBounds
+                        if (visible == null) {
+                            val midX = device.displayWidth / 2
+                            val midY = device.displayHeight * 3 / 5
+                            // Slow, short swipes keep a 160 dp chart from jumping past the visible area.
+                            device.swipe(midX, midY, midX, midY - (140 * density).toInt(), 55)
+                            instrumentation.waitForIdleSync()
+                        } else {
+                            val missing = chartHeight - visible.height()
+                            val showHeader = name == "duration" && !device.hasObject(By.text(calendarLabel))
+                            if (missing > 2 || showHeader) {
+                                val shift = if (showHeader) (90 * density).toInt() else missing + (16 * density).toInt()
+                                val direction = if (showHeader || visible.centerY() < device.displayHeight / 2) 1 else -1
+                                device.swipe(
+                                    device.displayWidth / 2, device.displayHeight / 2,
+                                    device.displayWidth / 2, device.displayHeight / 2 + direction * shift, 40
+                                )
+                                instrumentation.waitForIdleSync()
+                            }
+                        }
+                    }
+                    val bounds = checkNotNull(device.wait(Until.findObject(selector), 5000)) {
+                        "Cannot find calendar for $name"
+                    }.visibleBounds
+                    check(bounds.height() >= chartHeight - 2) { "Calendar chart clipped: $bounds" }
+                    val bitmap = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888)
+                    val renderer = HistoryChart(
+                        JavaLocalDateFormatter(Locale.getDefault()), prefs.firstWeekday, item.color,
+                        emptyList(), HistoryChart.Square.OFF, emptyList(), LightTheme(), today
+                    )
+                    renderer.draw(AndroidCanvas().apply {
+                        context = app
+                        innerCanvas = android.graphics.Canvas(bitmap)
+                        innerWidth = bounds.width()
+                        innerHeight = bounds.height()
+                        innerDensity = density
+                    })
+                    bitmap.recycle()
+                    val markers = (0 until bounds.width()).asSequence().flatMap { x ->
+                        (0 until bounds.height() step 5).asSequence().mapNotNull { y ->
+                            renderer.dayMarkerAt(x / density, y / density)
+                        }
+                    }.distinct().toList()
+                    val marker = markers.first { it.date == today }
+                    val x = bounds.left + ((marker.x + 3) * density).toFloat()
+                    val y = bounds.top + ((marker.y - 3) * density).toFloat()
+                    holdAt(x, y) {
+                        check(device.wait(Until.hasObject(By.text(expected)), 4000)) { "$name at $bounds: $expected" }
+                        val popup = By.desc(Pattern.compile("(?s)(?![^\\n]*${today.year})[^\\n]+ · [^\\s]+\n" + Pattern.quote(expected)))
+                        checkPopupClearOfTouch(popup, x, y, density)
+                        if (name == "duration") {
+                            val title = text(calendarLabel).visibleBounds
+                            val edit = text(editLabel).visibleBounds
+                            check(title.right <= edit.left || title.bottom <= edit.top) { "Calendar header overlaps Edit" }
+                        }
+                        check(device.takeScreenshot(File(output, "calendar-$name.png")))
+                    }
+                    check(device.wait(Until.gone(By.text(expected)), 3000))
+                    if (name == "binary") {
+                        val popup = By.desc(Pattern.compile("(?s)[^\\n]+ · [^\\n]+\n[^\\n]+"))
+                        val left = markers.first()
+                        val center = markers.minBy {
+                            kotlin.math.abs(it.x * density - bounds.width() / 2.0) +
+                                kotlin.math.abs(it.y * density - bounds.height() / 2.0)
+                        }
+                        for ((position, day) in listOf("left-edge" to left, "center" to center)) {
+                            val touchX = bounds.left + (day.x * density).toFloat()
+                            val touchY = bounds.top + (day.y * density).toFloat()
+                            holdAt(touchX, touchY) {
+                                check(device.wait(Until.hasObject(popup), 4000))
+                                checkPopupClearOfTouch(popup, touchX, touchY, density)
+                                check(device.takeScreenshot(File(output, "calendar-$position.png")))
+                            }
+                            check(device.wait(Until.gone(popup), 4000))
+                        }
+                        text(editLabel).click()
+                        check(device.wait(Until.hasObject(By.desc("$calendarLabel: ${item.name}")), 3000))
+                        device.pressBack()
+                        device.swipe(bounds.left + 25, bounds.centerY(), bounds.right - 25, bounds.centerY(), 22)
+                        val scrolled = checkNotNull(device.findObject(selector)).visibleBounds
+                        val touchX = scrolled.centerX().toFloat()
+                        val touchY = scrolled.centerY().toFloat()
+                        holdAt(touchX, touchY) {
+                            check(device.wait(Until.hasObject(popup), 4000))
+                            checkPopupClearOfTouch(popup, touchX, touchY, density)
+                        }
+                        check(device.wait(Until.gone(popup), 4000))
+                        swipeUp()
+                        check(!device.hasObject(By.text(expected)))
+                    }
+                    check(before == item.originalEntries.getKnown())
+                }
+            }
+            return
         }
 
         if (pickerHotfix) {

@@ -5,8 +5,11 @@ package org.isoron.uhabits.activities.habits.show.views
 import android.content.res.Resources
 
 import android.content.Context
+import android.text.format.DateFormat
 import android.view.View
 import java.text.NumberFormat
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle as DateTextStyle
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -48,6 +51,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -73,6 +77,7 @@ import org.isoron.uhabits.activities.habits.show.timer.PomodoroAlertIssue
 import org.isoron.uhabits.core.timer.TimerMode
 import org.isoron.platform.gui.toInt
 import org.isoron.platform.time.JavaLocalDateFormatter
+import org.isoron.platform.time.getToday
 import org.isoron.uhabits.R
 import org.isoron.uhabits.activities.common.views.FrequencyChartCanvas
 import org.isoron.uhabits.activities.common.views.ScoreChartCanvas
@@ -91,11 +96,13 @@ import org.isoron.uhabits.compose.components.UHabitSectionCard
 import org.isoron.uhabits.compose.components.UHabitSectionHeader
 import org.isoron.uhabits.compose.rememberHarmonizedChartTheme
 import org.isoron.uhabits.core.models.NumericalHabitType
+import org.isoron.uhabits.core.models.isMinuteUnit
 import org.isoron.uhabits.core.models.projection.GoalPeriodAchievement
 import org.isoron.uhabits.core.ui.screens.habits.show.ShowHabitState
 import org.isoron.uhabits.core.ui.screens.habits.show.views.BarCardState
 import org.isoron.uhabits.core.ui.screens.habits.show.views.FrequencyCardState
 import org.isoron.uhabits.core.ui.screens.habits.show.views.HistoryCardState
+import org.isoron.uhabits.core.ui.screens.habits.show.views.HistoryDayDetails
 import org.isoron.uhabits.core.ui.screens.habits.show.views.NotesCardState
 import org.isoron.uhabits.core.ui.screens.habits.show.views.OverviewCardState
 import org.isoron.uhabits.core.ui.screens.habits.show.views.ScoreCardState
@@ -105,7 +112,6 @@ import org.isoron.uhabits.core.ui.screens.habits.show.views.SubtitleCardState
 import org.isoron.uhabits.core.ui.screens.habits.show.views.TargetCardState
 import org.isoron.uhabits.core.ui.views.BarChart
 import org.isoron.uhabits.core.ui.views.HistoryChart
-import org.isoron.uhabits.core.ui.views.OnDateClickedListener
 import org.isoron.uhabits.core.ui.views.Theme
 import org.isoron.uhabits.utils.HabitQuantityFormatter
 import org.isoron.uhabits.utils.formatTime
@@ -842,16 +848,21 @@ fun HabitTargetProgress(
 fun HabitHistoryCalendar(
     state: HistoryCardState,
     onEditClicked: () -> Unit = {},
-    onDateClickedListener: OnDateClickedListener = object : OnDateClickedListener {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isParentScrolling: Boolean = false
 ) {
+    val context = LocalContext.current
+    val locale = LocalConfiguration.current.locales[0]
+    val shortDate = remember(locale) { markerDateFormat(locale, "MMMd") }
+    val historicalDate = remember(locale) { markerDateFormat(locale, "yMMMd") }
     val colors = LocalUHabitComposeColors.current
     val harmonizedTheme = rememberHarmonizedChartTheme(state.theme, colors)
 
     HabitSectionCard(modifier = modifier) {
-        HabitSectionHeader(
+        UHabitSectionHeader(
             title = stringResource(R.string.calendar),
-            action = {
+            wrapTrailing = true,
+            trailing = {
                 HabitActionChip(
                     text = stringResource(R.string.edit),
                     onClick = onEditClicked
@@ -859,7 +870,7 @@ fun HabitHistoryCalendar(
             }
         )
 
-        val chart = remember(state, harmonizedTheme, onDateClickedListener) {
+        val chart = remember(state, harmonizedTheme) {
             HistoryChart(
                 today = state.today,
                 paletteColor = state.color,
@@ -868,14 +879,37 @@ fun HabitHistoryCalendar(
                 series = state.series,
                 defaultSquare = state.defaultSquare,
                 notesIndicators = state.notesIndicators,
-                firstWeekday = state.firstWeekday,
-                onDateClickedListener = onDateClickedListener
+                firstWeekday = state.firstWeekday
             )
         }
         ScrollableDataChart(
             renderer = chart,
             label = stringResource(R.string.calendar),
-            dateGestures = true,
+            isParentScrolling = isParentScrolling,
+            dayLabel = { date ->
+                val javaDate = java.time.LocalDate.of(date.year, date.month, date.day)
+                val value = when (val details = state.dayDetails[date]) {
+                    null -> context.getString(R.string.habit_calendar_no_entry)
+                    HistoryDayDetails.Status.DONE -> context.getString(R.string.habit_calendar_done)
+                    HistoryDayDetails.Status.NOT_DONE -> context.getString(R.string.habit_calendar_not_done)
+                    HistoryDayDetails.Status.SKIPPED -> context.getString(R.string.today_status_skipped)
+                    HistoryDayDetails.Status.EXCUSED -> context.getString(R.string.habit_calendar_excused)
+                    is HistoryDayDetails.Quantity -> {
+                        val unit = details.goal.unit
+                        val amount = HabitQuantityFormatter.format(
+                            details.scaledValue / 1000.0, unit, details.lowerBound, locale
+                        )
+                        val actual = if (unit.isMinuteUnit()) {
+                            context.getString(R.string.habit_calendar_minutes, amount.number)
+                        } else amount.toString()
+                        if (details.lowerBound) {
+                            context.getString(R.string.habit_calendar_quantity_lower_bound, actual)
+                        } else actual
+                    }
+                }
+                val formatter = if (date.year == state.today.year) shortDate else historicalDate
+                "${formatter.format(javaDate)} · ${javaDate.dayOfWeek.getDisplayName(DateTextStyle.SHORT, locale)}\n$value"
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(160.dp)
@@ -883,6 +917,9 @@ fun HabitHistoryCalendar(
         )
     }
 }
+
+private fun markerDateFormat(locale: Locale, skeleton: String): DateTimeFormatter =
+    DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale)
 
 /** Score history trend section for binary habits. */
 @Composable
@@ -1094,7 +1131,10 @@ fun HabitFrequencySection(
     modifier: Modifier = Modifier,
     isParentScrolling: Boolean = false
 ) {
-    val context = LocalContext.current
+    val locale = LocalConfiguration.current.locales[0]
+    val monthFormat = remember(locale) { DateTimeFormatter.ofPattern("LLLL", locale) }
+    val historicalMonth = remember(locale) { markerDateFormat(locale, "yLLLL") }
+    val currentYear = getToday().year
     val colors = LocalUHabitComposeColors.current
     val androidColor = state.theme.color(state.color).toInt()
     val gridColor = resolveTargetTrackColor(colors)
@@ -1113,11 +1153,11 @@ fun HabitFrequencySection(
                 textColor = colors.secondary,
                 isParentScrolling = isParentScrolling,
                 markerLabel = { marker ->
-                    val locale = context.resources.configuration.locales[0]
                     val date = java.time.LocalDate.of(marker.month.year, marker.month.month, 1)
-                    val month = date.format(java.time.format.DateTimeFormatter.ofPattern("LLLL yyyy", locale))
+                    val formatter = if (date.year == currentYear) monthFormat else historicalMonth
+                    val month = formatter.format(date).replaceFirstChar { it.titlecase(locale) }
                     val weekday = java.time.DayOfWeek.of((marker.weekday.daysSinceSunday + 6) % 7 + 1)
-                        .getDisplayName(java.time.format.TextStyle.FULL, locale)
+                        .getDisplayName(DateTextStyle.SHORT, locale)
                     val format = java.text.NumberFormat.getNumberInstance(locale)
                     val value = if (state.isNumerical) format.format(marker.value / 1000.0) else format.format(marker.value)
                     val quantity = if (state.isNumerical && state.unit.isNotBlank()) "$value ${state.unit}" else value
@@ -1202,7 +1242,6 @@ fun HabitDetailsScreen(
     onBarBoolPeriodSelected: ((Int) -> Unit)? = null,
     // History callbacks
     onEditHistory: (() -> Unit)? = null,
-    onDateClickedListener: OnDateClickedListener? = null,
     // Effective read notice
     onEffectiveNoticeClick: (() -> Unit)? = null,
     habitId: Long? = null
@@ -1214,13 +1253,6 @@ fun HabitDetailsScreen(
     val topPadding = if (isClassic) 0.dp else 12.dp
     val interCardSpacing = if (isClassic) 0.dp else 10.dp
     val bottomPadding = if (isClassic) 0.dp else 16.dp
-
-    val readOnlyDateClickListener = remember(onDateClickedListener) {
-        onDateClickedListener ?: object : OnDateClickedListener {
-            override fun onDateShortPress(date: org.isoron.platform.time.LocalDate) = Unit
-            override fun onDateLongPress(date: org.isoron.platform.time.LocalDate) = Unit
-        }
-    }
 
     var selectedStreakPeriod by rememberSaveable(habitId) { mutableStateOf(StreakPeriod.ALL) }
     var streakBestLimit by rememberSaveable(habitId) { mutableStateOf(5) }
@@ -1364,7 +1396,7 @@ fun HabitDetailsScreen(
         HabitHistoryCalendar(
             state = state.history,
             onEditClicked = { onEditHistory?.invoke() },
-            onDateClickedListener = readOnlyDateClickListener
+            isParentScrolling = scrollState.isScrollInProgress
         )
 
         // 9. Streaks Summary (Ordered: latest streak first, then best streaks)

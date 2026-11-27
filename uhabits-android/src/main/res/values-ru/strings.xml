@@ -1446,4 +1446,10 @@
     <string name="icon_picker_recents">Недавние</string>
     <string name="icon_picker_empty_search">Ничего не найдено</string>
     <string name="icon_picker_empty_recents">Вы ещё не использовали значки</string>
+    <string name="habit_calendar_no_entry">Нет записи</string>
+    <string name="habit_calendar_done">Выполнено</string>
+    <string name="habit_calendar_not_done">Не выполнено</string>
+    <string name="habit_calendar_excused">Выполнение не требовалось</string>
+    <string name="habit_calendar_quantity_lower_bound">≥ %1$s</string>
+    <string name="habit_calendar_minutes">%1$s мин</string>
 </resources>

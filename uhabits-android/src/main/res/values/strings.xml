@@ -1420,4 +1420,10 @@
     <string name="icon_picker_recents">Recent</string>
     <string name="icon_picker_empty_search">Nothing found</string>
     <string name="icon_picker_empty_recents">No recent icons yet</string>
+    <string name="habit_calendar_no_entry">No entry</string>
+    <string name="habit_calendar_done">Completed</string>
+    <string name="habit_calendar_not_done">Not completed</string>
+    <string name="habit_calendar_excused">Not scheduled</string>
+    <string name="habit_calendar_quantity_lower_bound">≥ %1$s</string>
+    <string name="habit_calendar_minutes">%1$s min</string>
 </resources>

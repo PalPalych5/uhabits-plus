@@ -82,18 +82,25 @@ class HistoryChart(
         onDateClicked(x, y, true)
     }
 
-    private fun onDateClicked(x: Double, y: Double, isLongClick: Boolean) {
-        if (width <= 0.0) throw IllegalStateException("onClick must be called after draw(canvas)")
+    data class DayMarker(val date: LocalDate, val x: Double, val y: Double)
+
+    fun dayMarkerAt(x: Double, y: Double): DayMarker? {
+        if (squareSize <= 0.0 || x < padding || y < padding + squareSize) return null
         val col = ((x - padding) / squareSize).toInt()
         val row = ((y - padding) / squareSize).toInt()
-        val offset = col * 7 + (row - 1)
-        if (x - padding < 0 || row == 0 || row > 7 || col == nColumns) return
-        val clickedDate = topLeftDate.plus(offset)
-        if (clickedDate.isNewerThan(today)) return
+        if (col !in 0 until nColumns || row !in 1..7) return null
+        val date = topLeftDate.plus(col * 7 + row - 1)
+        if (date.isNewerThan(today)) return null
+        val halfCell = (squareSize - squareSpacing) / 2
+        return DayMarker(date, padding + col * squareSize + halfCell, padding + row * squareSize + halfCell)
+    }
+
+    private fun onDateClicked(x: Double, y: Double, isLongClick: Boolean) {
+        val date = dayMarkerAt(x, y)?.date ?: return
         if (isLongClick) {
-            onDateClickedListener.onDateLongPress(clickedDate)
+            onDateClickedListener.onDateLongPress(date)
         } else {
-            onDateClickedListener.onDateShortPress(clickedDate)
+            onDateClickedListener.onDateShortPress(date)
         }
     }
 

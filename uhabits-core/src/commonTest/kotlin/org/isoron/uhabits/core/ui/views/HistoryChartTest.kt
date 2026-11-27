@@ -35,6 +35,8 @@ import org.isoron.uhabits.core.ui.views.HistoryChart.Square.HATCHED
 import org.isoron.uhabits.core.ui.views.HistoryChart.Square.OFF
 import org.isoron.uhabits.core.ui.views.HistoryChart.Square.ON
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class HistoryChartTest {
     val base = "views/HistoryChart"
@@ -111,6 +113,19 @@ class HistoryChartTest {
         // Click right axis
         view.onClick(360.0, 60.0)
         verifyNoMoreCalls(dateClickedListener)
+    }
+
+    @Test
+    fun dayMarkerTracksVisibleCellsAndRejectsFutureDates() = runTest {
+        assertRenders(400, 200, "$base/base.png", view)
+        val first = view.dayMarkerAt(2.0, 28.0)
+        assertEquals(LocalDate(2014, 10, 26), first?.date)
+        assertEquals(first, view.dayMarkerAt(20.0, 46.0))
+        assertEquals(LocalDate(2014, 11, 1), view.dayMarkerAt(2.0, 190.0)?.date)
+        assertEquals(LocalDate(2015, 1, 25), view.dayMarkerAt(336.0, 37.0)?.date)
+        assertNull(view.dayMarkerAt(336.0, 65.0))
+        assertNull(view.dayMarkerAt(360.0, 60.0))
+        assertNull(view.dayMarkerAt(160.0, 15.0))
     }
 
     @Test

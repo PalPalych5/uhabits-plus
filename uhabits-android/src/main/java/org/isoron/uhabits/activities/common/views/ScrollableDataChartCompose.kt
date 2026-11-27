@@ -3,6 +3,8 @@
 package org.isoron.uhabits.activities.common.views
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
@@ -11,6 +13,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +22,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -28,6 +33,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import org.isoron.platform.gui.AndroidCanvas
 import org.isoron.platform.gui.DataView
+import org.isoron.platform.time.LocalDate
+import org.isoron.uhabits.core.ui.views.HistoryChart
 import kotlin.math.roundToInt
 
 /** Reuses the shared chart drawing code with Compose layout, gestures and scrolling. */
@@ -36,7 +43,9 @@ internal fun ScrollableDataChart(
     renderer: DataView,
     label: String,
     modifier: Modifier = Modifier,
-    dateGestures: Boolean = false
+    dateGestures: Boolean = false,
+    dayLabel: ((LocalDate) -> String)? = null,
+    isParentScrolling: Boolean = false
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -71,20 +80,53 @@ internal fun ScrollableDataChart(
         Modifier
     }
 
-    Canvas(
-        modifier = modifier
-            .clipToBounds()
-            .semantics { contentDescription = label }
-            .scrollable(scrollState, Orientation.Horizontal, flingBehavior = fling)
-            .then(tapModifier)
-    ) {
-        renderer.dataOffset = columnOffset.toInt()
-        drawIntoCanvas { composeCanvas ->
-            canvasAdapter.innerCanvas = composeCanvas.nativeCanvas
-            canvasAdapter.innerWidth = size.width.roundToInt()
-            canvasAdapter.innerHeight = size.height.roundToInt()
-            canvasAdapter.innerDensity = density.toDouble()
-            renderer.draw(canvasAdapter)
+    val history = renderer as? HistoryChart
+    val currentDayLabel by rememberUpdatedState(dayLabel)
+    var marker by remember(renderer) { mutableStateOf<ChartMarkerSelection<HistoryChart.DayMarker>?>(null) }
+    LaunchedEffect(scrollState.isScrollInProgress, isParentScrolling) {
+        if (scrollState.isScrollInProgress || isParentScrolling) marker = null
+    }
+    val inspectModifier = if (history != null && dayLabel != null) {
+        Modifier.pointerInput(history, density) {
+            fun select(point: Offset) {
+                marker = history.dayMarkerAt((point.x / density).toDouble(), (point.y / density).toDouble())
+                    ?.let { ChartMarkerSelection(it, point) }
+            }
+            detectDragGesturesAfterLongPress(
+                onDragStart = ::select,
+                onDrag = { change, _ -> select(change.position) },
+                onDragEnd = { marker = null },
+                onDragCancel = { marker = null }
+            )
+        }
+    } else Modifier
+
+    Box(modifier) {
+        Canvas(
+            modifier = Modifier.matchParentSize()
+                .clipToBounds()
+                .semantics { contentDescription = label }
+                .scrollable(scrollState, Orientation.Horizontal, flingBehavior = fling)
+                .then(tapModifier)
+                .then(inspectModifier)
+        ) {
+            renderer.dataOffset = columnOffset.toInt()
+            drawIntoCanvas { composeCanvas ->
+                canvasAdapter.innerCanvas = composeCanvas.nativeCanvas
+                canvasAdapter.innerWidth = size.width.roundToInt()
+                canvasAdapter.innerHeight = size.height.roundToInt()
+                canvasAdapter.innerDensity = density.toDouble()
+                renderer.draw(canvasAdapter)
+            }
+        }
+        marker?.let { selection ->
+            val day = selection.marker
+            currentDayLabel?.invoke(day.date)?.let { text ->
+                val anchor = Offset(day.x.toFloat() * density, day.y.toFloat() * density)
+                ChartMarkerPopup(anchor, selection.touch, text) {
+                    marker = null
+                }
+            }
         }
     }
 }
