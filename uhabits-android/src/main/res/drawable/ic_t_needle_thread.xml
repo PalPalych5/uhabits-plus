@@ -1,0 +1,42 @@
+<!-- Copyright (c) Tabler Icons Contributors (MIT License) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 3 21 c -0.667 -0.667 3.262 -6.236 11.785 -16.709 a 3.5 3.5 0 1 1 5.078 4.791 c -10.575 8.612 -16.196 12.585 -16.863 11.918" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 17.5 6.5 l -1 1" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 17 7 c -2.333 -2.667 -3.5 -4 -5 -4 s -2 1 -2 2 c 0 4 8.161 8.406 6 11 c -1.056 1.268 -3.363 1.285 -5.75 0.808" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 5.739 15.425 c -1.393 -0.565 -3.739 -1.925 -3.739 -3.425" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 19.5 9.5 l 1.5 1.5" />
+</vector>

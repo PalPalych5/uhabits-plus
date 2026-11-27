@@ -1,0 +1,35 @@
+<!-- Copyright (c) Lucide Contributors (ISC License) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 10.5 2 v 4" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 14 2 H 7 a 2 2 0 0 0 -2 2" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 19.29 14.76 A 6.67 6.67 0 0 1 17 11 a 6.6 6.6 0 0 1 -2.29 3.76 c -1.15 0.92 -1.71 2.04 -1.71 3.19 c 0 2.22 1.8 4.05 4 4.05 s 4 -1.83 4 -4.05 c 0 -1.16 -0.57 -2.26 -1.71 -3.19" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 9.607 21 H 6 a 2 2 0 0 1 -2 -2 v -7 a 2 2 0 0 1 2 -2 h 7 V 7 a 1 1 0 0 0 -1 -1 H 9 a 1 1 0 0 0 -1 1 v 3" />
+</vector>

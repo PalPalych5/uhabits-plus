@@ -1,35 +1,39 @@
-/* Copyright (C) 2026 Loop Habit Tracker contributors. GPL-3.0-or-later. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
 package org.isoron.uhabits.activities.common.icons
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CuratedIconsTest {
+
     @Test
-    fun testCuratedIconsResolve() {
-        val missing = mutableListOf<String>()
-        for (key in IconPack.CURATED_ICON_KEYS) {
-            val icon = IconPack.getIcon(key)
-            if (icon == null) {
-                missing.add(key)
-            }
+    fun testPrimaryCatalogIntegrity() {
+        val catalog = IconPack.CATALOG_ICONS
+        assertTrue("Primary catalog should have at least 200 curated icons, got ${catalog.size}", catalog.size >= 200)
+
+        val uniqueKeys = catalog.map { it.key }.toSet()
+        assertEquals("All primary catalog keys must be unique", catalog.size, uniqueKeys.size)
+
+        for (entry in catalog) {
+            assertTrue("labelRu must not be blank for ${entry.key}", entry.labelRu.isNotBlank())
+            assertTrue("labelEn must not be blank for ${entry.key}", entry.labelEn.isNotBlank())
+            assertTrue("tags must not be empty for ${entry.key}", entry.tags.isNotEmpty())
+            assertTrue("drawableRes must be valid for ${entry.key}", entry.drawableRes != 0)
+            assertTrue(
+                "Category ${entry.category} of ${entry.key} must be in PICKER_CATEGORIES",
+                entry.category in IconCategory.PICKER_CATEGORIES
+            )
         }
-        assertTrue("Missing curated icons: $missing", missing.isEmpty())
-        assertTrue(
-            "Curated icons count must be between 60 and 130, got ${IconPack.CURATED_ICON_KEYS.size}",
-            IconPack.CURATED_ICON_KEYS.size in 60..130
-        )
     }
 
     @Test
-    fun testCuratedCategoriesHaveIntentionalIcons() {
-        val requiredCategories = listOf(
-            "STUDY", "WORK", "HEALTH", "SPORT", "HOME",
-            "FINANCE", "ART", "PEOPLE", "LEISURE", "TRAVEL"
-        )
-        for (cat in requiredCategories) {
+    fun testEveryPickerCategoryHasIcons() {
+        for (cat in IconCategory.PICKER_CATEGORIES) {
+            if (cat == IconCategory.ALL) continue
             val icons = IconPack.getCuratedIconsForCategory(cat)
-            assertTrue("Category $cat must have between 10 and 25 icons, got ${icons.size}", icons.size in 10..25)
+            assertTrue("Category ${cat.name} must have at least 10 icons, got ${icons.size}", icons.size >= 10)
         }
     }
 }

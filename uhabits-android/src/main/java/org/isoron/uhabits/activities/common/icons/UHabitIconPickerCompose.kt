@@ -35,12 +35,17 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -56,24 +61,7 @@ import org.isoron.uhabits.compose.UHabitComposeTheme
 import org.isoron.uhabits.compose.UHabitElevationAndBorders
 import org.isoron.uhabits.core.containers.IconRef
 
-enum class CuratedIconCategory(val title: String) {
-    CURATED("⭐ Подборка"),
-    RECENTS("🕒 Недавние"),
-    STUDY("📚 Учёба"),
-    WORK("💼 Работа"),
-    HEALTH("❤️ Здоровье"),
-    SPORT("🏃 Спорт"),
-    HOME("🏠 Дом"),
-    FINANCE("💰 Финансы"),
-    ART("🎨 Творчество"),
-    PEOPLE("👥 Отношения"),
-    LEISURE("☕ Отдых"),
-    TRAVEL("✈️ Путешествия"),
-    ALL("🌐 Все значки")
-}
-
-@Deprecated("Use CuratedIconCategory instead", ReplaceWith("CuratedIconCategory"))
-typealias CuratedComposeCategory = CuratedIconCategory
+private const val CATEGORY_RECENTS = "RECENTS"
 
 /**
  * Reusable BottomSheetDialogFragment hosting the canonical Compose icon picker [UHabitIconPickerContent].
@@ -204,7 +192,7 @@ open class UHabitIconPickerBottomSheet : BottomSheetDialogFragment() {
 }
 
 /**
- * Canonical Jetpack Compose Icon & Emoji Picker Content.
+ * Canonical Jetpack Compose Icon & Emoji Picker Content (Minimal & Refined).
  *
  * Supports both modal bottom-sheet presentation and embedded dialog presentation without
  * creating duplicate backgrounds, nested scroll boundaries, or conflicting window insets.
@@ -224,6 +212,10 @@ fun UHabitIconPickerContent(
 ) {
     val colors = LocalUHabitComposeColors.current
     val context = LocalContext.current
+    val isRuLocale = remember(context) {
+        val locales = context.resources.configuration.locales
+        !locales.isEmpty && locales[0].language.equals("ru", ignoreCase = true)
+    }
     val prefs = remember(context) { context.getSharedPreferences("icon_picker_prefs", Context.MODE_PRIVATE) }
 
     val defaultTab = when {
@@ -233,16 +225,7 @@ fun UHabitIconPickerContent(
     }
     var currentTab by rememberSaveable { mutableIntStateOf(defaultTab) } // 0 = Icons, 1 = Emoji
     var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
-    var selectedCategoryName by rememberSaveable { mutableStateOf(CuratedIconCategory.CURATED.name) }
-    val selectedCategory = remember(selectedCategoryName) {
-        try { CuratedIconCategory.valueOf(selectedCategoryName) } catch (_: Throwable) { CuratedIconCategory.CURATED }
-    }
-    var selectedNamespaceName by rememberSaveable { mutableStateOf<String?>(null) }
-    val selectedNamespace = remember(selectedNamespaceName) {
-        selectedNamespaceName?.let { name ->
-            try { IconNamespace.valueOf(name) } catch (_: Throwable) { null }
-        }
-    }
+    var selectedCategoryKey by rememberSaveable { mutableStateOf(IconCategory.ALL.name) }
 
     var recentKeys by remember {
         mutableStateOf(
@@ -253,26 +236,32 @@ fun UHabitIconPickerContent(
         )
     }
 
-    val filteredIcons = remember(searchQuery, selectedCategory, selectedNamespace, recentKeys) {
-        val query = searchQuery.trim().lowercase()
+    val legacySelectedEntry = remember(selectedIcon) {
+        if (selectedIcon is IconRef.Vector && !IconPack.isInPrimaryCatalog(selectedIcon.key)) {
+            IconPack.getIcon(selectedIcon.key)
+        } else {
+            null
+        }
+    }
+
+    val isSearching = searchQuery.trim().isNotEmpty()
+
+    val filteredIcons = remember(searchQuery, selectedCategoryKey, recentKeys, legacySelectedEntry) {
+        val query = searchQuery.trim()
         when {
-            query.isNotEmpty() -> {
-                IconPack.search(query, IconCategory.ALL, selectedNamespace)
-            }
-            selectedCategory == CuratedIconCategory.CURATED -> {
-                val curated = IconPack.getCuratedIcons()
-                if (selectedNamespace != null) curated.filter { it.namespace == selectedNamespace } else curated
-            }
-            selectedCategory == CuratedIconCategory.RECENTS -> {
-                val recents = recentKeys.mapNotNull { IconPack.getIcon(it) }
-                if (selectedNamespace != null) recents.filter { it.namespace == selectedNamespace } else recents
-            }
-            selectedCategory == CuratedIconCategory.ALL -> {
-                IconPack.search("", IconCategory.ALL, selectedNamespace)
+            query.isNotEmpty() -> IconPack.search(query)
+            selectedCategoryKey == CATEGORY_RECENTS -> recentKeys.mapNotNull { IconPack.getIcon(it) }
+            selectedCategoryKey == IconCategory.ALL.name -> {
+                val base = IconPack.CATALOG_ICONS
+                if (legacySelectedEntry != null) listOf(legacySelectedEntry) + base else base
             }
             else -> {
-                val catIcons = IconPack.getCuratedIconsForCategory(selectedCategory.name)
-                if (selectedNamespace != null) catIcons.filter { it.namespace == selectedNamespace } else catIcons
+                val cat = try {
+                    IconCategory.valueOf(selectedCategoryKey)
+                } catch (_: Throwable) {
+                    IconCategory.ALL
+                }
+                IconPack.getCuratedIconsForCategory(cat)
             }
         }
     }
@@ -280,6 +269,10 @@ fun UHabitIconPickerContent(
     val filteredEmojis = remember(searchQuery) {
         EmojiCatalogData.search(searchQuery.trim())
     }
+
+    val cellCornerRadius = colors.cardCornerRadiusDp.coerceIn(6, 14).dp
+    val cellShape = RoundedCornerShape(cellCornerRadius)
+    val accentColor = Color(tintColor)
 
     val rootModifier = if (isBottomSheetPresentation) {
         val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
@@ -299,6 +292,7 @@ fun UHabitIconPickerContent(
                 }
             }
             .navigationBarsPadding()
+            .imePadding()
             .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp)
     } else {
         modifier
@@ -311,7 +305,7 @@ fun UHabitIconPickerContent(
         if (isBottomSheetPresentation) {
             Box(
                 modifier = Modifier
-                    .padding(top = 2.dp, bottom = 10.dp)
+                    .padding(top = 2.dp, bottom = 8.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(Color(colors.secondary).copy(alpha = 0.35f))
@@ -319,163 +313,65 @@ fun UHabitIconPickerContent(
             )
         }
 
-        // Header Row (Title & Close Button)
+        // Header Row: Adaptive layout so title is never truncated on 320dp / 200% font scale
         if (showHeader) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BasicText(
-                    text = "Выбор значка",
-                    style = TextStyle(
-                        color = Color(colors.foreground),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
+            val isCompactHeader = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360 ||
+                androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
+            val showReset = showDefaultFolderBar && selectedIcon !is IconRef.None
 
-                if (onDismiss != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable { onDismiss() }
-                            .padding(6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_tabler_x),
-                            contentDescription = "Закрыть",
-                            colorFilter = ColorFilter.tint(Color(colors.secondary)),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Default Folder / Reset Row
-        if (showDefaultFolderBar) {
-            val isDefault = selectedIcon is IconRef.None
-            val previewAccent = Color(tintColor)
-            val folderBorderColor = if (isDefault) previewAccent else Color(colors.divider)
-            val folderBgColor = if (isDefault) previewAccent.copy(alpha = 0.12f) else Color(colors.foreground).copy(alpha = 0.04f)
-
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 10.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(folderBgColor)
-                    .border(if (isDefault) 1.5.dp else 1.dp, folderBorderColor, RoundedCornerShape(10.dp))
-                    .clickable { onIconSelected(IconRef.None) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .semantics { contentDescription = "Стандартная папка (по умолчанию)" },
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_tabler_folder),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(if (isDefault) previewAccent else Color(colors.secondary)),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                BasicText(
-                    text = "Стандартная папка (по умолчанию)",
-                    style = TextStyle(
-                        color = if (isDefault) previewAccent else Color(colors.foreground),
-                        fontSize = 13.sp,
-                        fontWeight = if (isDefault) FontWeight.Bold else FontWeight.Normal
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BasicText(
+                        text = stringResource(R.string.icon_picker_title),
+                        style = TextStyle(
+                            color = Color(colors.foreground),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
 
-                if (!isDefault) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(colors.accent).copy(alpha = 0.10f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        BasicText(
-                            text = "Сбросить",
-                            style = TextStyle(
-                                color = Color(colors.accent),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
+                        if (showReset && !isCompactHeader) {
+                            ResetIconButton(colors = colors, onReset = { onIconSelected(IconRef.None) })
+                        }
+
+                        if (onDismiss != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) { onDismiss() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_tabler_x),
+                                    contentDescription = stringResource(R.string.icon_picker_close_desc),
+                                    colorFilter = ColorFilter.tint(Color(colors.secondary)),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
-                } else {
-                    Image(
-                        painter = painterResource(R.drawable.ic_tabler_check),
-                        contentDescription = "Выбрано",
-                        colorFilter = ColorFilter.tint(previewAccent),
-                        modifier = Modifier.size(16.dp)
-                    )
                 }
-            }
-        }
 
-        // Tabs: [ Иконки | Emoji ]
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp)
-                .padding(bottom = 10.dp)
-                .clip(RoundedCornerShape(19.dp))
-                .background(Color(colors.foreground).copy(alpha = 0.06f)),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val activeTabShape = RoundedCornerShape(19.dp)
-            val activeTabBorder = if (colors.isPureBlack) {
-                Modifier.border(1.dp, colors.dialogBorderColor, activeTabShape)
-            } else {
-                Modifier.border(1.dp, Color(colors.foreground).copy(alpha = 0.10f), activeTabShape)
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(activeTabShape)
-                    .then(if (currentTab == 0) Modifier.background(Color(colors.surface)).then(activeTabBorder) else Modifier)
-                    .clickable { currentTab = 0 }
-                    .semantics { testTag = "icon_picker_tab_icons" },
-                contentAlignment = Alignment.Center
-            ) {
-                BasicText(
-                    text = "Иконки",
-                    style = TextStyle(
-                        color = if (currentTab == 0) Color(colors.foreground) else Color(colors.secondary),
-                        fontSize = 13.sp,
-                        fontWeight = if (currentTab == 0) FontWeight.Bold else FontWeight.Normal
-                    )
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(activeTabShape)
-                    .then(if (currentTab == 1) Modifier.background(Color(colors.surface)).then(activeTabBorder) else Modifier)
-                    .clickable { currentTab = 1 }
-                    .semantics { testTag = "icon_picker_tab_emoji" },
-                contentAlignment = Alignment.Center
-            ) {
-                BasicText(
-                    text = "Emoji",
-                    style = TextStyle(
-                        color = if (currentTab == 1) Color(colors.foreground) else Color(colors.secondary),
-                        fontSize = 13.sp,
-                        fontWeight = if (currentTab == 1) FontWeight.Bold else FontWeight.Normal
-                    )
-                )
+                if (showReset && isCompactHeader) {
+                    Spacer(Modifier.height(6.dp))
+                    ResetIconButton(colors = colors, onReset = { onIconSelected(IconRef.None) })
+                }
             }
         }
 
@@ -483,11 +379,11 @@ fun UHabitIconPickerContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .defaultMinSize(minHeight = 42.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color(colors.foreground).copy(alpha = 0.05f))
                 .border(1.dp, Color(colors.divider), RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Image(
@@ -497,6 +393,10 @@ fun UHabitIconPickerContent(
                 modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(8.dp))
+            val searchDesc = stringResource(R.string.icon_picker_search_desc)
+            val searchHint = stringResource(
+                if (currentTab == 0) R.string.icon_picker_search_hint else R.string.icon_picker_search_emoji_hint
+            )
             BasicTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -504,7 +404,7 @@ fun UHabitIconPickerContent(
                     .weight(1f)
                     .semantics {
                         testTag = "icon_picker_search"
-                        contentDescription = "Поле поиска значков"
+                        contentDescription = searchDesc
                     },
                 textStyle = TextStyle(color = Color(colors.foreground), fontSize = 14.sp),
                 singleLine = true,
@@ -513,8 +413,10 @@ fun UHabitIconPickerContent(
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (searchQuery.isEmpty()) {
                             BasicText(
-                                text = if (currentTab == 0) "Поиск значка..." else "Поиск эмодзи (огонь, бег, книга...)",
-                                style = TextStyle(color = Color(colors.secondary).copy(alpha = 0.7f), fontSize = 14.sp)
+                                text = searchHint,
+                                style = TextStyle(color = Color(colors.secondary).copy(alpha = 0.7f), fontSize = 14.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         inner()
@@ -526,13 +428,13 @@ fun UHabitIconPickerContent(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .clickable { searchQuery = "" }
-                        .padding(6.dp),
+                        .clickable(role = Role.Button) { searchQuery = "" }
+                        .semantics { testTag = "icon_picker_clear_search" },
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
                         painter = painterResource(R.drawable.ic_tabler_x),
-                        contentDescription = "Очистить",
+                        contentDescription = stringResource(R.string.icon_picker_clear_search_desc),
                         colorFilter = ColorFilter.tint(Color(colors.secondary)),
                         modifier = Modifier.size(14.dp)
                     )
@@ -540,85 +442,85 @@ fun UHabitIconPickerContent(
             }
         }
 
-        // Library filter pills (when Icons tab and ALL category)
-        if (currentTab == 0 && selectedCategory == CuratedIconCategory.ALL) {
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                listOf(
-                    null to "Все библиотеки",
-                    IconNamespace.LUCIDE to "Lucide",
-                    IconNamespace.TABLER to "Tabler"
-                ).forEach { (namespace, label) ->
-                    val isSelected = selectedNamespace == namespace
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (isSelected) Color(tintColor).copy(alpha = 0.16f)
-                                else Color(colors.foreground).copy(alpha = 0.04f)
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (isSelected) Color(tintColor) else Color(colors.divider),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            .clickable { selectedNamespaceName = namespace?.name }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        BasicText(
-                            text = label,
-                            style = TextStyle(
-                                color = if (isSelected) Color(tintColor) else Color(colors.secondary),
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                            )
-                        )
-                    }
-                }
+        Spacer(Modifier.height(10.dp))
+
+        // Segmented Switcher: [ Иконки | Emoji ]
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(colors.foreground).copy(alpha = 0.06f))
+                .padding(2.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val activeTabShape = RoundedCornerShape(16.dp)
+            val activeTabBorder = if (colors.isPureBlack) {
+                Modifier.border(1.dp, colors.dialogBorderColor, activeTabShape)
+            } else {
+                Modifier.border(1.dp, Color(colors.foreground).copy(alpha = 0.08f), activeTabShape)
             }
+
+            PickerModeTab(
+                label = stringResource(R.string.icon_picker_tab_icons),
+                isSelected = currentTab == 0,
+                activeTabShape = activeTabShape,
+                activeTabBorder = activeTabBorder,
+                colors = colors,
+                testTagName = "icon_picker_tab_icons",
+                modifier = Modifier.weight(1f),
+                onClick = { currentTab = 0 }
+            )
+            PickerModeTab(
+                label = stringResource(R.string.icon_picker_tab_emoji),
+                isSelected = currentTab == 1,
+                activeTabShape = activeTabShape,
+                activeTabBorder = activeTabBorder,
+                colors = colors,
+                testTagName = "icon_picker_tab_emoji",
+                modifier = Modifier.weight(1f),
+                onClick = { currentTab = 1 }
+            )
         }
 
-        // Category Filter Chips (only for Icons tab)
-        if (currentTab == 0) {
-            Spacer(Modifier.height(8.dp))
+        // Compact Category Filter Chips (Icons tab only, hidden during active search)
+        if (currentTab == 0 && !isSearching) {
+            Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                for (cat in CuratedIconCategory.values()) {
-                    val isSelected = selectedCategory == cat
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (isSelected) Color(tintColor).copy(alpha = 0.16f)
-                                else Color(colors.foreground).copy(alpha = 0.05f)
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (isSelected) Color(tintColor) else Color.Transparent,
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            .clickable { selectedCategoryName = cat.name }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .semantics { testTag = "icon_cat_${cat.name}" }
-                    ) {
-                        BasicText(
-                            text = cat.title,
-                            style = TextStyle(
-                                color = if (isSelected) Color(tintColor) else Color(colors.foreground).copy(alpha = 0.8f),
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                            )
-                        )
-                    }
+                CategoryChip(
+                    label = if (isRuLocale) IconCategory.ALL.titleRu else IconCategory.ALL.titleEn,
+                    isSelected = selectedCategoryKey == IconCategory.ALL.name,
+                    accentColor = accentColor,
+                    colors = colors,
+                    testTagName = "icon_cat_ALL",
+                    onClick = { selectedCategoryKey = IconCategory.ALL.name }
+                )
+                if (recentKeys.isNotEmpty()) {
+                    CategoryChip(
+                        label = stringResource(R.string.icon_picker_recents),
+                        isSelected = selectedCategoryKey == CATEGORY_RECENTS,
+                        accentColor = accentColor,
+                        colors = colors,
+                        testTagName = "icon_cat_RECENTS",
+                        onClick = { selectedCategoryKey = CATEGORY_RECENTS }
+                    )
+                }
+                for (cat in IconCategory.PICKER_CATEGORIES) {
+                    if (cat == IconCategory.ALL) continue
+                    CategoryChip(
+                        label = if (isRuLocale) cat.titleRu else cat.titleEn,
+                        isSelected = selectedCategoryKey == cat.name,
+                        accentColor = accentColor,
+                        colors = colors,
+                        testTagName = "icon_cat_${cat.name}",
+                        onClick = { selectedCategoryKey = cat.name }
+                    )
                 }
             }
         }
@@ -632,19 +534,18 @@ fun UHabitIconPickerContent(
                 .height(320.dp)
         ) {
             if (currentTab == 0) {
-                if (selectedCategory == CuratedIconCategory.RECENTS && filteredIcons.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        BasicText(
-                            text = "Вы ещё не использовали значки",
-                            style = TextStyle(color = Color(colors.secondary), fontSize = 14.sp)
-                        )
-                    }
+                if (filteredIcons.isEmpty()) {
+                    PickerEmptyState(
+                        message = stringResource(
+                            if (isSearching) R.string.icon_picker_empty_search else R.string.icon_picker_empty_recents
+                        ),
+                        showClearAction = isSearching,
+                        colors = colors,
+                        onClear = { searchQuery = "" }
+                    )
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(5),
+                        columns = GridCells.Adaptive(minSize = 52.dp),
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -654,29 +555,34 @@ fun UHabitIconPickerContent(
                                 (selectedIcon.key == entry.key || (entry.legacyKey != null && selectedIcon.key == entry.legacyKey))
                             Box(
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .aspectRatio(1f)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clip(cellShape)
                                     .background(
-                                        if (isSelected) Color(tintColor).copy(alpha = 0.18f)
+                                        if (isSelected) accentColor.copy(alpha = 0.16f)
                                         else Color(colors.foreground).copy(alpha = 0.04f)
                                     )
                                     .border(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) Color(tintColor) else Color(colors.divider),
-                                        shape = RoundedCornerShape(10.dp)
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) accentColor else Color(colors.divider),
+                                        shape = cellShape
                                     )
-                                    .clickable {
+                                    .clickable(role = Role.Button) {
                                         recentKeys = (listOf(entry.key) + recentKeys.filter { it != entry.key }).take(15)
                                         prefs.edit().putString("recent_icons", recentKeys.joinToString(",")).apply()
                                         onIconSelected(IconRef.Vector(entry.key))
+                                    }
+                                    .semantics {
+                                        selected = isSelected
+                                        contentDescription = if (isRuLocale) entry.labelRu else entry.labelEn
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Image(
                                     painter = painterResource(entry.drawableRes),
-                                    contentDescription = entry.labelRu,
+                                    contentDescription = null,
                                     colorFilter = ColorFilter.tint(
-                                        if (isSelected) Color(tintColor) else Color(colors.foreground)
+                                        if (isSelected) accentColor else Color(colors.foreground)
                                     ),
                                     modifier = Modifier.size(24.dp)
                                 )
@@ -685,18 +591,15 @@ fun UHabitIconPickerContent(
                     }
                 }
             } else {
-                // EMOJI Tab: AndroidX EmojiPickerView if no query, else Search Grid
-                if (searchQuery.trim().isEmpty()) {
+                // EMOJI Tab: AndroidX EmojiPickerView when not searching, ranked search grid when searching
+                if (!isSearching) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             EmojiPickerView(ctx).apply {
                                 emojiGridColumns = 9
                                 setOnEmojiPickedListener { item ->
-                                    val emojiPrefs = ctx.getSharedPreferences("androidx.emoji2.emojipicker.preferences", Context.MODE_PRIVATE)
-                                    val current = emojiPrefs.getString("pref_key_recent_emoji", "")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
-                                    val updated = (listOf(item.emoji) + current.filter { it != item.emoji }).take(30)
-                                    emojiPrefs.edit().putString("pref_key_recent_emoji", updated.joinToString(",")).apply()
+                                    recordRecentEmoji(ctx, item.emoji)
                                     onIconSelected(IconRef.Emoji(item.emoji))
                                 }
                                 post {
@@ -707,7 +610,7 @@ fun UHabitIconPickerContent(
                                     bodyRv?.addOnItemTouchListener(object : androidx.recyclerview.widget.RecyclerView.SimpleOnItemTouchListener() {
                                         override fun onInterceptTouchEvent(rv: androidx.recyclerview.widget.RecyclerView, e: android.view.MotionEvent): Boolean {
                                             if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
-                                              rv.parent?.requestDisallowInterceptTouchEvent(true)
+                                                rv.parent?.requestDisallowInterceptTouchEvent(true)
                                             }
                                             return false
                                         }
@@ -722,9 +625,16 @@ fun UHabitIconPickerContent(
                             }
                         }
                     )
+                } else if (filteredEmojis.isEmpty()) {
+                    PickerEmptyState(
+                        message = stringResource(R.string.icon_picker_empty_search),
+                        showClearAction = true,
+                        colors = colors,
+                        onClear = { searchQuery = "" }
+                    )
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(44.dp),
+                        columns = GridCells.Adaptive(48.dp),
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -733,29 +643,28 @@ fun UHabitIconPickerContent(
                             val isSelected = selectedIcon is IconRef.Emoji && selectedIcon.value == emoji
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .aspectRatio(1f)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clip(cellShape)
                                     .background(
-                                        if (isSelected) Color(tintColor).copy(alpha = 0.18f)
+                                        if (isSelected) accentColor.copy(alpha = 0.16f)
                                         else Color(colors.foreground).copy(alpha = 0.04f)
                                     )
                                     .border(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) Color(tintColor) else Color(colors.divider),
-                                        shape = RoundedCornerShape(10.dp)
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) accentColor else Color(colors.divider),
+                                        shape = cellShape
                                     )
-                                    .clickable {
-                                        val emojiPrefs = context.getSharedPreferences("androidx.emoji2.emojipicker.preferences", Context.MODE_PRIVATE)
-                                        val current = emojiPrefs.getString("pref_key_recent_emoji", "")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
-                                        val updated = (listOf(emoji) + current.filter { it != emoji }).take(30)
-                                        emojiPrefs.edit().putString("pref_key_recent_emoji", updated.joinToString(",")).apply()
+                                    .clickable(role = Role.Button) {
+                                        recordRecentEmoji(context, emoji)
                                         onIconSelected(IconRef.Emoji(emoji))
-                                    },
+                                    }
+                                    .semantics { selected = isSelected },
                                 contentAlignment = Alignment.Center
                             ) {
                                 BasicText(
                                     text = emoji,
-                                    style = TextStyle(fontSize = 20.sp, textAlign = TextAlign.Center)
+                                    style = TextStyle(fontSize = 22.sp, textAlign = TextAlign.Center)
                                 )
                             }
                         }
@@ -764,4 +673,165 @@ fun UHabitIconPickerContent(
             }
         }
     }
+}
+
+@Composable
+private fun ResetIconButton(
+    colors: UHabitComposeColors,
+    onReset: () -> Unit
+) {
+    val resetDesc = stringResource(R.string.icon_picker_reset_desc)
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(colors.foreground).copy(alpha = 0.06f))
+            .clickable(role = Role.Button, onClick = onReset)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .semantics {
+                testTag = "icon_picker_reset"
+                contentDescription = resetDesc
+            }
+    ) {
+        BasicText(
+            text = stringResource(R.string.icon_picker_reset),
+            style = TextStyle(
+                color = Color(colors.secondary),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+        )
+    }
+}
+
+@Composable
+private fun PickerModeTab(
+    label: String,
+    isSelected: Boolean,
+    activeTabShape: RoundedCornerShape,
+    activeTabBorder: Modifier,
+    colors: UHabitComposeColors,
+    testTagName: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(activeTabShape)
+            .then(if (isSelected) Modifier.background(Color(colors.surface)).then(activeTabBorder) else Modifier)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics {
+                testTag = testTagName
+                selected = isSelected
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        BasicText(
+            text = label,
+            style = TextStyle(
+                color = if (isSelected) Color(colors.foreground) else Color(colors.secondary),
+                fontSize = 13.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun CategoryChip(
+    label: String,
+    isSelected: Boolean,
+    accentColor: Color,
+    colors: UHabitComposeColors,
+    testTagName: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (isSelected) accentColor.copy(alpha = 0.16f)
+                else Color(colors.foreground).copy(alpha = 0.05f)
+            )
+            .border(
+                width = 1.dp,
+                color = if (isSelected) accentColor else Color.Transparent,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .semantics {
+                testTag = testTagName
+                selected = isSelected
+            }
+    ) {
+        BasicText(
+            text = label,
+            style = TextStyle(
+                color = if (isSelected) accentColor else Color(colors.foreground).copy(alpha = 0.82f),
+                fontSize = 12.5.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PickerEmptyState(
+    message: String,
+    showClearAction: Boolean,
+    colors: UHabitComposeColors,
+    onClear: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+            .semantics { testTag = "icon_picker_empty_state" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        BasicText(
+            text = message,
+            style = TextStyle(
+                color = Color(colors.secondary),
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center
+            )
+        )
+        if (showClearAction) {
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(colors.foreground).copy(alpha = 0.06f))
+                    .clickable(role = Role.Button, onClick = onClear)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                BasicText(
+                    text = stringResource(R.string.icon_picker_clear_search),
+                    style = TextStyle(
+                        color = Color(colors.accent),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+            }
+        }
+    }
+}
+
+private fun recordRecentEmoji(context: Context, emoji: String) {
+    val emojiPrefs = context.getSharedPreferences("androidx.emoji2.emojipicker.preferences", Context.MODE_PRIVATE)
+    val current = emojiPrefs.getString("pref_key_recent_emoji", "")
+        ?.split(",")
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?: emptyList()
+    val updated = (listOf(emoji) + current.filter { it != emoji }).take(30)
+    emojiPrefs.edit().putString("pref_key_recent_emoji", updated.joinToString(",")).apply()
 }

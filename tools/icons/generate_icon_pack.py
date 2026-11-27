@@ -232,27 +232,11 @@ for stem in tabler_stems:
 
     label_en = stem.replace("-", " ").title()
     label_ru = label_en
+    # Keep per-icon tags strictly scoped to the icon itself; never inject blanket
+    # category tags (which previously caused e.g. camera-* icons to match "музыка").
+    # Primary picker curation and RU/EN search metadata live exclusively in
+    # CuratedIconCatalog.kt (this script only maintains the legacy IconCatalogData.kt registry).
     tags = [stem, label_en.lower()]
-
-    # Add category-specific habit search tags
-    if cat == "SPORT":
-        tags.extend(["спорт", "тренировка", "зал", "активность", "упражнения", "workout", "fitness"])
-    elif cat == "FOOD":
-        tags.extend(["еда", "питание", "кушать", "диета", "кухня", "food", "nutrition"])
-    elif cat == "HOME":
-        tags.extend(["дом", "уборка", "чистота", "быт", "порядок", "home", "clean"])
-    elif cat == "STUDY":
-        tags.extend(["учеба", "наука", "книги", "знания", "учиться", "study", "learn"])
-    elif cat == "ART":
-        tags.extend(["творчество", "музыка", "рисовать", "арт", "хобби", "art", "music"])
-    elif cat == "FINANCE":
-        tags.extend(["деньги", "финансы", "копить", "бюджет", "доход", "money", "finance"])
-    elif cat == "NATURE":
-        tags.extend(["природа", "животные", "питомец", "растения", "зелень", "nature"])
-    elif cat == "TRAVEL":
-        tags.extend(["путешествия", "поездка", "дорога", "отпуск", "транспорт", "travel"])
-    elif cat == "SLEEP":
-        tags.extend(["сон", "спать", "отдых", "релакс", "ночь", "sleep", "rest"])
 
     res_name = f"ic_t_{stem.replace('-', '_')}"
     tabler_entries.append({

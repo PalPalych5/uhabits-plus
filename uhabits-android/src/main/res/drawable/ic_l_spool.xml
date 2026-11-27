@@ -1,0 +1,21 @@
+<!-- Copyright (c) Lucide Contributors (ISC License) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 17 13.44 L 4.442 17.082 A 2 2 0 0 0 4.982 21 H 19 a 2 2 0 0 0 0.558 -3.921 l -1.115 -0.32 A 2 2 0 0 1 17 14.837 V 7.66" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 7 10.56 l 12.558 -3.642 A 2 2 0 0 0 19.018 3 H 5 a 2 2 0 0 0 -0.558 3.921 l 1.115 0.32 A 2 2 0 0 1 7 9.163 v 7.178" />
+</vector>

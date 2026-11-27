@@ -1,0 +1,21 @@
+<!-- Copyright (c) Tabler Icons Contributors (MIT License) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 7 10 l -0.85 8.507 a 1.357 1.357 0 0 0 1.35 1.493 h 0.146 a 2 2 0 0 0 1.857 -1.257 l 0.994 -2.486 a 2 2 0 0 1 1.857 -1.257 h 1.292 a 2 2 0 0 1 1.857 1.257 l 0.994 2.486 a 2 2 0 0 0 1.857 1.257 h 0.146 a 1.37 1.37 0 0 0 1.364 -1.494 l -0.864 -9.506 h -8 c 0 -3 -3 -5 -6 -5 l -3 6 l 2 2 l 3 -2" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 22 14 v -2 a 3 3 0 0 0 -3 -3" />
+</vector>

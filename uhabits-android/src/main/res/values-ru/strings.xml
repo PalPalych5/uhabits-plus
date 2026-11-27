@@ -1431,4 +1431,19 @@
     <string name="time_minutes">Минуты</string>
     <string name="switch_to_clock_dial">Переключить на циферблат</string>
     <string name="switch_to_keyboard">Переключить на ввод с клавиатуры</string>
+    <!-- Icon Picker -->
+    <string name="icon_picker_title">Выбор значка</string>
+    <string name="icon_picker_reset">Сбросить</string>
+    <string name="icon_picker_reset_desc">Сбросить значок</string>
+    <string name="icon_picker_close_desc">Закрыть</string>
+    <string name="icon_picker_search_hint">Поиск значка…</string>
+    <string name="icon_picker_search_emoji_hint">Поиск эмодзи…</string>
+    <string name="icon_picker_search_desc">Поле поиска значков</string>
+    <string name="icon_picker_clear_search_desc">Очистить поиск</string>
+    <string name="icon_picker_clear_search">Сбросить поиск</string>
+    <string name="icon_picker_tab_icons">Иконки</string>
+    <string name="icon_picker_tab_emoji">Emoji</string>
+    <string name="icon_picker_recents">Недавние</string>
+    <string name="icon_picker_empty_search">Ничего не найдено</string>
+    <string name="icon_picker_empty_recents">Вы ещё не использовали значки</string>
 </resources>

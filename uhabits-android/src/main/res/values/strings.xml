@@ -1405,4 +1405,19 @@
     <string name="time_minutes">Minutes</string>
     <string name="switch_to_clock_dial">Switch to clock dial</string>
     <string name="switch_to_keyboard">Switch to keyboard input</string>
+    <!-- Icon Picker -->
+    <string name="icon_picker_title">Choose icon</string>
+    <string name="icon_picker_reset">Reset</string>
+    <string name="icon_picker_reset_desc">Reset icon</string>
+    <string name="icon_picker_close_desc">Close</string>
+    <string name="icon_picker_search_hint">Search icons…</string>
+    <string name="icon_picker_search_emoji_hint">Search emoji…</string>
+    <string name="icon_picker_search_desc">Icon search field</string>
+    <string name="icon_picker_clear_search_desc">Clear search</string>
+    <string name="icon_picker_clear_search">Clear search</string>
+    <string name="icon_picker_tab_icons">Icons</string>
+    <string name="icon_picker_tab_emoji">Emoji</string>
+    <string name="icon_picker_recents">Recent</string>
+    <string name="icon_picker_empty_search">Nothing found</string>
+    <string name="icon_picker_empty_recents">No recent icons yet</string>
 </resources>
