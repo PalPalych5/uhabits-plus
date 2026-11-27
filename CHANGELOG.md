@@ -4,6 +4,8 @@
 
 ### Added
 
+- Rebuild the icon picker with 520 curated Lucide/Tabler vector icons, 486 deduplicated Emoji, offline bilingual (EN/RU) search with negation support, and balanced default recommendations
+- Add interactive calendar day tooltips on long press with compact localized details and adaptive finger-clear positioning
 - Add habit search that filters by name, question and notes (@I-Dont-Remember, #2338)
 - Add archive and unarchive actions on the habit statistics page (@KyleSCraig, #2194)
 - Add option to select a public folder for automatic backups via SAF (@MihanEntalpo, #2209)
@@ -11,6 +13,9 @@
 
 ### Changed
 
+- Refine Habit Details toolbar icon proportions, symmetric card padding, and adaptive section header controls
+- Display one unified registered habit total across manual and linked-task sources without technical `>=` or `+` prefixes
+- Move calendar and Frequency chart tooltips to a shared screen-level fading layer with 250 ms hold recognition and smooth drag inspection
 - Auto-save notes when dismissing checkmark and number dialogs (@fictiontoreality, #2261)
 - Show a toast message after archiving or unarchiving habits (@iSoron, 54275020)
 
