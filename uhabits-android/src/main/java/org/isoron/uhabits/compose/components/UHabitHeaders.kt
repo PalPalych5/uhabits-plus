@@ -58,7 +58,7 @@ fun UHabitSectionHeader(
         )
     }
     val headerModifier = modifier.fillMaxWidth().padding(bottom = bottomPadding)
-    if (trailing != null && wrapTrailing) {
+    if (trailing != null) {
         Layout(
             modifier = headerModifier,
             content = {
@@ -70,26 +70,29 @@ fun UHabitSectionHeader(
             val label = measurables[0].measure(available)
             val actions = measurables[1].measure(available)
             val width = constraints.maxWidth
-            val fits = label.width + 8.dp.roundToPx() + actions.width <= width
-            val rowHeight = maxOf(label.height, actions.height)
+            val fits = !wrapTrailing || (label.width + 8.dp.roundToPx() + actions.width <= width)
             val gap = 4.dp.roundToPx()
-            val height = if (fits) rowHeight else label.height + gap + actions.height
-            layout(width, height) {
-                label.placeRelative(0, if (fits) (rowHeight - label.height) / 2 else 0)
-                actions.placeRelative(
-                    width - actions.width,
-                    if (fits) (rowHeight - actions.height) / 2 else label.height + gap
-                )
+            if (fits) {
+                // Keep title at y = 0 (identical to header-only cards like Frequency) and
+                // place trailing chips at the approved intermediate offset (~13dp from card top).
+                val centeredY = (label.height - actions.height) / 2
+                val actionsY = maxOf(centeredY, (-1).dp.roundToPx())
+                val contentBottom = maxOf(label.height, actionsY + actions.height)
+                layout(width, contentBottom) {
+                    label.placeRelative(0, 0)
+                    actions.placeRelative(width - actions.width, actionsY)
+                }
+            } else {
+                val height = label.height + gap + actions.height
+                layout(width, height) {
+                    label.placeRelative(0, 0)
+                    actions.placeRelative(width - actions.width, label.height + gap)
+                }
             }
         }
     } else {
-        Row(
-            modifier = headerModifier,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Box(modifier = headerModifier) {
             titleContent()
-            trailing?.invoke()
         }
     }
 }

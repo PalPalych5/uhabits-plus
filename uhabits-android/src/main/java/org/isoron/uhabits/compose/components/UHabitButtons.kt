@@ -87,7 +87,7 @@ fun UHabitActionChip(
     Row(
         modifier = modifier
             .onGloballyPositioned { chipCoords = it }
-            .defaultMinSize(minHeight = 32.dp)
+            .defaultMinSize(minHeight = 28.dp)
             .clip(shape)
             .background(chipSurfaceColor)
             .border(1.dp, chipBorderColor, shape)
@@ -114,7 +114,7 @@ fun UHabitActionChip(
                     onClick()
                 }
             }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 11.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BasicText(
