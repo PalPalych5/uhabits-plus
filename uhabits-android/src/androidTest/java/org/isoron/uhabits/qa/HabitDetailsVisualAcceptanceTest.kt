@@ -128,22 +128,44 @@ class HabitDetailsVisualAcceptanceTest {
             device.waitForIdle()
         }
 
-        fun holdAt(x: Float, y: Float, action: () -> Unit) {
+        var pendingHoldStart: Long? = null
+        fun holdAt(
+            x: Float,
+            y: Float,
+            cancel: Boolean = false,
+            action: (move: (Float, Float) -> Unit) -> Unit
+        ) {
             val down = SystemClock.uptimeMillis()
+            var lastX = x
+            var lastY = y
             fun touch(code: Int) {
-                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), code, x, y, 0)
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), code, lastX, lastY, 0)
                 event.source = InputDevice.SOURCE_TOUCHSCREEN
                 try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) }
                 finally { event.recycle() }
             }
+            pendingHoldStart = down
             touch(MotionEvent.ACTION_DOWN)
-            try { action() }
-            finally { touch(MotionEvent.ACTION_UP) }
+            try {
+                action { nextX, nextY ->
+                    lastX = nextX
+                    lastY = nextY
+                    touch(MotionEvent.ACTION_MOVE)
+                }
+            } finally {
+                touch(if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP)
+                pendingHoldStart = null
+            }
         }
 
         fun checkPopupClearOfTouch(selector: BySelector, x: Float, y: Float, density: Double) {
             val popup = device.findObjects(selector).map { it.visibleBounds }
                 .minBy { it.width().toLong() * it.height() }
+            pendingHoldStart?.let { down ->
+                android.util.Log.i("ChartTooltipQA", "hold-to-accessible=${SystemClock.uptimeMillis() - down}ms " +
+                    "platform-timeout=${android.view.ViewConfiguration.getLongPressTimeout()}ms")
+                pendingHoldStart = null
+            }
             // Leave one physical pixel for rounding of the injected Float coordinate.
             val radius = (28 * density).roundToInt() - 1
             val finger = Rect(x.roundToInt() - radius, y.roundToInt() - radius,
@@ -191,6 +213,9 @@ class HabitDetailsVisualAcceptanceTest {
         instrumentation.runOnMainSync {
             prefs.isFirstRun = false
             prefs.theme = 2
+            InstrumentationRegistry.getArguments().getString("tooltipLayout")?.let {
+                prefs.sectionLayoutMode = if (it == "classic") Preferences.SECTION_LAYOUT_CLASSIC else Preferences.SECTION_LAYOUT_CARDS
+            }
             prefs.defaultPrimaryOrder = HabitList.Order.BY_POSITION
             component.habitList.add(habit)
             component.habitList.add(coralHabit)
@@ -251,7 +276,13 @@ class HabitDetailsVisualAcceptanceTest {
                 checkPopupClearOfTouch(tooltip, x, y, density)
                 device.click(bounds.centerX(), bounds.bottom - 2)
                 check(device.wait(Until.gone(tooltip), 4000))
+                // A scroll that starts while a tapped tooltip is open must dismiss it.
+                check(device.click(x.toInt(), y.toInt()))
+                check(device.wait(Until.hasObject(tooltip), 4000))
+                device.swipe(bounds.centerX(), bounds.centerY(), bounds.centerX() - 160, bounds.centerY(), 8)
+                check(device.wait(Until.gone(tooltip), 4000))
                 val upper = markers.minBy { it.y }
+
                 val lower = markers.maxBy { it.y }
                 check(lower.y > upper.y)
                 for ((name, point) in listOf("upper" to upper, "lower" to lower)) {
@@ -265,6 +296,32 @@ class HabitDetailsVisualAcceptanceTest {
                     }
                     check(device.wait(Until.gone(popup), 4000))
                 }
+                val anyTooltip = By.desc(Pattern.compile("(?s).+ · .+\n[0-9]+"))
+                fun labelAtPopup(): String = requireNotNull(device.findObjects(anyTooltip)
+                    .minBy { it.visibleBounds.width() * it.visibleBounds.height() }.contentDescription)
+                val upperX = bounds.left + upper.x
+                val upperY = bounds.top + upper.y
+                holdAt(upperX, upperY, cancel = true) { move ->
+                    check(device.wait(Until.hasObject(anyTooltip), 4000))
+                    val previous = labelAtPopup()
+                    move(bounds.left + lower.x, bounds.top + lower.y)
+                    val newLabel = By.desc(Pattern.compile("(?s)(?!${Pattern.quote(previous)}$).+ · .+\n[0-9]+"))
+                    val deadline = SystemClock.uptimeMillis() + 4000; while (SystemClock.uptimeMillis() < deadline && device.findObjects(newLabel).none { it.visibleBounds.width() < bounds.width() }) { SystemClock.sleep(16) }; check(device.findObjects(newLabel).any { it.visibleBounds.width() < bounds.width() })
+                    checkPopupClearOfTouch(newLabel, bounds.left + lower.x, bounds.top + lower.y, density)
+                }
+                check(device.wait(Until.gone(anyTooltip), 4000))
+                // Rapid repeated holds on different elements: always the touched element's value, never two popups.
+                repeat(6) { i ->
+                    val point = if (i % 2 == 0) lower else upper
+                    val px = bounds.left + point.x
+                    val py = bounds.top + point.y
+                    holdAt(px, py) {
+                        SystemClock.sleep(320)
+                        check(device.wait(Until.hasObject(By.desc(Pattern.compile("(?s).+\n" + point.value))), 4000))
+                        check(device.findObjects(anyTooltip).count { it.visibleBounds.width() < bounds.width() } <= 1)
+                    }
+                }
+                check(device.wait(Until.gone(anyTooltip), 4000))
             }
             return
         }

@@ -43,6 +43,7 @@ import org.isoron.uhabits.activities.habits.show.timer.PomodoroAlertIssue
 import org.isoron.uhabits.activities.habits.show.timer.PomodoroCompletionNotifier
 import org.isoron.uhabits.activities.habits.show.timer.TimerSessionManager
 import org.isoron.uhabits.core.timer.TimerMode
+import org.isoron.uhabits.activities.common.views.ChartMarkerPopupHost
 import org.isoron.uhabits.activities.habits.show.views.HabitDetailsScreen
 import org.isoron.uhabits.activities.habits.show.views.ShowHabitToolbar
 import org.isoron.uhabits.activities.habits.show.views.TimerUiState
@@ -137,60 +138,62 @@ class ShowHabitView(context: Context) : FrameLayout(context) {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 UHabitComposeTheme(composeColors) {
-                    val state = showHabitState
-                    Column(
-                        Modifier.fillMaxSize()
-                            .background(ComposeColor(surfaceSpec.canvasColor))
-                            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)),
-                    ) {
-                        val menu = toolbarMenu
-                        if (menu != null) {
-                            ShowHabitToolbar(
-                                title = state?.title.orEmpty(),
-                                surface = surfaceSpec,
-                                onBack = { (context as? AppCompatActivity)?.finish() },
-                                onEdit = menu::edit,
-                                onMore = { bounds -> menu.showOverflowMenu(this@ShowHabitView, bounds) },
-                            )
-                        }
-                        Box(
-                            Modifier.weight(1f).fillMaxWidth()
-                                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)),
+                    ChartMarkerPopupHost {
+                        val state = showHabitState
+                        Column(
+                            Modifier.fillMaxSize()
+                                .background(ComposeColor(surfaceSpec.canvasColor))
+                                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)),
                         ) {
-                            if (state != null) {
-                        HabitDetailsScreen(
-                            state = state,
-                            habitId = habit?.id,
-                            colors = composeColors,
-                            focusProgress = currentFocusProgress,
-                            isEffectiveReadUnavailable = isEffectiveReadUnavailable,
-                            effectiveUnavailableNoticeText = effectiveUnavailableNoticeText,
-                            isTimerVisible = isTimerVisible,
-                            timerUiState = timerUiState,
-                            timerActiveColor = timerActiveColor,
-                            timerAlertIssue = timerAlertIssue,
-                            onToggleTimer = { toggleTimer() },
-                            onSwitchTimerMode = { mode -> habit?.let { manager?.switchMode(it, mode) } },
-                            onResetTimer = { manager?.resetCurrent() },
-                            onFinishTimer = { manager?.finishCurrent() },
-                            onTakeTimerBreak = { manager?.takeBreakCurrent() },
-                            onUpdateTimerDurations = { focus, rest -> habit?.let { manager?.updateDurations(it, focus, rest) } },
-                            onFixTimerAlertIssue = { issue -> onFixAlertIssue?.invoke(issue) },
-                            scoreLabels = scoreLabels,
-                            onScorePeriodSelected = { pos -> presenter?.scoreCardPresenter?.onSpinnerPosition(pos) },
-                            barNumericalLabels = barNumericalLabels,
-                            barBoolLabels = barBoolLabels,
-                            onBarNumericalPeriodSelected = { pos -> presenter?.barCardPresenter?.onNumericalSpinnerPosition(pos) },
-                            onBarBoolPeriodSelected = { pos -> presenter?.barCardPresenter?.onBoolSpinnerPosition(pos) },
-                            onEditHistory = { presenter?.historyCardPresenter?.onClickEditButton() },
-                            onEffectiveNoticeClick = {
-                                AlertDialog.Builder(context)
-                                    .setTitle(R.string.focus_credit_breakdown)
-                                    .setMessage(R.string.effective_read_quantity_unavailable)
-                                    .setPositiveButton(android.R.string.ok, null)
-                                    .show()
+                            val menu = toolbarMenu
+                            if (menu != null) {
+                                ShowHabitToolbar(
+                                    title = state?.title.orEmpty(),
+                                    surface = surfaceSpec,
+                                    onBack = { (context as? AppCompatActivity)?.finish() },
+                                    onEdit = menu::edit,
+                                    onMore = { bounds -> menu.showOverflowMenu(this@ShowHabitView, bounds) },
+                                )
                             }
-                        )
+                            Box(
+                                Modifier.weight(1f).fillMaxWidth()
+                                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)),
+                            ) {
+                                if (state != null) {
+                            HabitDetailsScreen(
+                                state = state,
+                                habitId = habit?.id,
+                                colors = composeColors,
+                                focusProgress = currentFocusProgress,
+                                isEffectiveReadUnavailable = isEffectiveReadUnavailable,
+                                effectiveUnavailableNoticeText = effectiveUnavailableNoticeText,
+                                isTimerVisible = isTimerVisible,
+                                timerUiState = timerUiState,
+                                timerActiveColor = timerActiveColor,
+                                timerAlertIssue = timerAlertIssue,
+                                onToggleTimer = { toggleTimer() },
+                                onSwitchTimerMode = { mode -> habit?.let { manager?.switchMode(it, mode) } },
+                                onResetTimer = { manager?.resetCurrent() },
+                                onFinishTimer = { manager?.finishCurrent() },
+                                onTakeTimerBreak = { manager?.takeBreakCurrent() },
+                                onUpdateTimerDurations = { focus, rest -> habit?.let { manager?.updateDurations(it, focus, rest) } },
+                                onFixTimerAlertIssue = { issue -> onFixAlertIssue?.invoke(issue) },
+                                scoreLabels = scoreLabels,
+                                onScorePeriodSelected = { pos -> presenter?.scoreCardPresenter?.onSpinnerPosition(pos) },
+                                barNumericalLabels = barNumericalLabels,
+                                barBoolLabels = barBoolLabels,
+                                onBarNumericalPeriodSelected = { pos -> presenter?.barCardPresenter?.onNumericalSpinnerPosition(pos) },
+                                onBarBoolPeriodSelected = { pos -> presenter?.barCardPresenter?.onBoolSpinnerPosition(pos) },
+                                onEditHistory = { presenter?.historyCardPresenter?.onClickEditButton() },
+                                onEffectiveNoticeClick = {
+                                    AlertDialog.Builder(context)
+                                        .setTitle(R.string.focus_credit_breakdown)
+                                        .setMessage(R.string.effective_read_quantity_unavailable)
+                                        .setPositiveButton(android.R.string.ok, null)
+                                        .show()
+                                }
+                            )
+                                }
                             }
                         }
                     }

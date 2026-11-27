@@ -92,7 +92,7 @@ internal fun ScrollableDataChart(
                 marker = history.dayMarkerAt((point.x / density).toDouble(), (point.y / density).toDouble())
                     ?.let { ChartMarkerSelection(it, point) }
             }
-            detectDragGesturesAfterLongPress(
+            detectFastLongPressDrag(
                 onDragStart = ::select,
                 onDrag = { change, _ -> select(change.position) },
                 onDragEnd = { marker = null },
@@ -119,14 +119,15 @@ internal fun ScrollableDataChart(
                 renderer.draw(canvasAdapter)
             }
         }
-        marker?.let { selection ->
-            val day = selection.marker
-            currentDayLabel?.invoke(day.date)?.let { text ->
-                val anchor = Offset(day.x.toFloat() * density, day.y.toFloat() * density)
-                ChartMarkerPopup(anchor, selection.touch, text) {
-                    marker = null
+        ChartMarkerPopup(
+            marker = marker?.let { selection ->
+                val day = selection.marker
+                currentDayLabel?.invoke(day.date)?.let { text ->
+                    val anchor = Offset(day.x.toFloat() * density, day.y.toFloat() * density)
+                    ChartMarkerTooltip(anchor, selection.touch, text)
                 }
-            }
-        }
+            },
+            onDismiss = { marker = null }
+        )
     }
 }
